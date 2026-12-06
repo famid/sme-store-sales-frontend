@@ -1,0 +1,21 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.open=()=>{}; w.print=()=>{};
+const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,300)); w.addEventListener('error',e=>errs.push('ERR '+e.message));
+w.eval(fs.readFileSync('bundle.js','utf8'));
+const doc=w.document; const steps=[]; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms));
+const all=()=>[...doc.querySelectorAll('button,a,label')];
+const btn=(t)=>all().find(b=>b.textContent.trim()===t)||all().find(b=>b.textContent.trim().startsWith(t))||all().find(b=>b.textContent.trim().includes(t));
+const click=async(t)=>{const b=typeof t==='string'?btn(t):t; if(!b) throw new Error('no button: '+t); b.click(); await wait();};
+const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+const toNav=async()=>{ for(let i=0;i<6 && !qa('.nav button').length;i++){ const b=q('[aria-label="ফিরে যান"]')||q('[aria-label="হোমে যান"]'); if(!b) break; b.click(); await wait(); } };
+const more=async(t)=>{ await toNav(); qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); await click(qa('.qa').find(b=>b.textContent.trim()===t)); steps.push(t+' -> '+(q('.h-title')||{}).textContent); };
+(async()=>{
+  await w.__run(); await typeN('01711000000'); await typeN('1234');
+  await click('বিক্রি'); qa('.tile')[0].click(); await wait(); await click('দাম দিন'); await click('বিক্রি শেষ'); steps.push('sale '+(q('.h-title')||{}).textContent);
+  for (const t of ['মেমো তালিকা','GRN তালিকা','ফেরত ও বদল','ডেলিভারি','ক্যাশ মেলানো','রিপোর্ট','সাপ্লায়ার খাতা','ক্যাটাগরি','লাইন','স্টাফ ও অনুমতি','সেটিংস','মাল তৈরি','মেরামত','খরচ']) await more(t);
+  await toNav(); await click('হিসাব').catch(()=>{});
+  console.log(steps.join('\n')); console.log('ERRORS:',errs.length); errs.slice(0,5).forEach(e=>console.log(' -',e)); process.exit(0);
+})().catch(e=>{console.log('FAIL',e.message); console.log(steps.join('\n')); console.log(errs.slice(0,5)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT');process.exit(1)},90000);

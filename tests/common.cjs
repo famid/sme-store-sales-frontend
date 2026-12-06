@@ -1,0 +1,20 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+module.exports = function make() {
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.open=()=>{}; w.print=()=>{};
+const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,200)); w.addEventListener('error',e=>errs.push('ERR '+e.message));
+w.eval(fs.readFileSync(__dirname+'/bundle.js','utf8')); const doc=w.document; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms)); const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const all=()=>[...doc.querySelectorAll('button,a,label')];
+const btn=(t)=>all().find(b=>b.textContent.trim()===t)||all().find(b=>b.textContent.trim().startsWith(t))||all().find(b=>b.textContent.trim().includes(t));
+const click=async(t)=>{const b=typeof t==='string'?btn(t):t; if(!b) throw new Error('no button: '+t); b.click(); await wait(); await wait(850);};
+const sv=(el,v)=>{const s=Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set; s.call(el,v); el.dispatchEvent(new w.Event('input',{bubbles:true}));};
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+const pk=async(ds)=>{ for(const d of ds){ qa('.sheet .keys button').find(b=>b.getAttribute('aria-label')===d).click(); await wait(); } };
+const toNav=async()=>{ for(let i=0;i<8 && !qa('.nav button').length;i++){ const b=q('[aria-label="ফিরে যান"]')||q('[aria-label="হোমে যান"]'); if(!b) break; b.click(); await wait(); } };
+const navTo=async(t)=>{ await toNav(); qa('.nav button').find(b=>b.textContent.includes(t)).click(); await wait(); };
+const more=async(t)=>{ await navTo('আরো'); await click(qa('.qa').find(b=>b.textContent.trim()===t)); };
+const login=async(ph,pin)=>{ await typeN(ph); await typeN(pin); };
+const logout=async()=>{ await navTo('আরো'); await click(qa('button').find(b=>b.textContent.includes('বের হন'))); };
+const expected=()=>{ const n=qa('.card.cardpad .num')[0]; return n? n.textContent:'?'; };
+return { w, doc, errs, wait, q, qa, btn, click, sv, typeN, pk, toNav, navTo, more, login, logout, expected };
+};

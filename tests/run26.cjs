@@ -1,0 +1,27 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const XLSX = require('../node_modules/xlsx');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.open=()=>{}; w.print=()=>{};
+const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,300)); w.addEventListener('error',e=>errs.push('ERR '+e.message));
+w.eval(fs.readFileSync('bundle.js','utf8'));
+const doc=w.document; const steps=[]; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms));
+const all=()=>[...doc.querySelectorAll('button,a,label')];
+const btn=(t)=>all().find(b=>b.textContent.trim()===t)||all().find(b=>b.textContent.trim().startsWith(t))||all().find(b=>b.textContent.trim().includes(t));
+const click=async(t)=>{const b=typeof t==='string'?btn(t):t; if(!b) throw new Error('no button: '+t); b.click(); await wait(); await wait(850);};
+const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+(async()=>{
+  await w.__run(); await typeN('01711000000'); await typeN('1234');
+  qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); await click(qa('.qa').find(b=>b.textContent.trim()==='Excel থেকে আনুন'));
+  steps.push('page '+(q('.h-title')||{}).textContent+' types '+qa('.card.list .li').map(x=>x.textContent.slice(0,20)).join(' | '));
+  qa('.card.list .li')[0].click(); await wait(); steps.push('type page '+(q('.h-title')||{}).textContent+' cols '+qa('.card.list .row').length);
+  const ws = XLSX.utils.aoa_to_sheet([['নাম *','কেনা দাম *','পাইকারি দাম *','কমপক্ষে দাম *','আজকের স্টক'],['টেস্ট মাল ১',100,120,130,5],['',1,2,3,0],['২০W টাইপ-সি চার্জার',145,170,180,1]]);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 's'); const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  const file = { name: 'test.xlsx', arrayBuffer: async () => buf };
+  const inp = q('input[type=file]'); Object.defineProperty(inp, 'files', { value: [file] }); inp.dispatchEvent(new w.Event('change', { bubbles: true })); await wait(800); steps.push('busy '+doc.body.textContent.includes('পড়া হচ্ছে'));
+  steps.push('toast '+(q('.toast')||{}).textContent); steps.push('preview '+qa('.grid3 .num').map(x=>x.textContent).join(',')+' sub '+(q('.h-sub')||{}).textContent+' btn '+qa('.bar button').map(b=>b.textContent).join('/'));
+  await click(qa('.bar .btn-pri')[0]); steps.push('result '+qa('.card.list .row').map(r=>r.textContent).join(' | '));
+  await click('আরো আনুন'); steps.push('history '+(qa('.card.list').pop()||{}).textContent.slice(0,80));
+  console.log(steps.join('\n')); console.log('ERRORS:',errs.length); errs.slice(0,5).forEach(e=>console.log(' -',e)); process.exit(0);
+})().catch(e=>{console.log('FAIL',e.message); console.log(steps.join('\n')); console.log(errs.slice(0,5)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT');process.exit(1)},60000);

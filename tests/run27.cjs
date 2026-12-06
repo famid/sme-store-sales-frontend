@@ -1,0 +1,30 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.open=()=>{}; w.print=()=>{};
+const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,300)); w.addEventListener('error',e=>errs.push('ERR '+e.message));
+w.eval(fs.readFileSync('bundle.js','utf8'));
+const doc=w.document; const steps=[]; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms));
+const all=()=>[...doc.querySelectorAll('button,a,label')];
+const btn=(t)=>all().find(b=>b.textContent.trim()===t)||all().find(b=>b.textContent.trim().startsWith(t))||all().find(b=>b.textContent.trim().includes(t));
+const click=async(t)=>{const b=typeof t==='string'?btn(t):t; if(!b) throw new Error('no button: '+t); b.click(); await wait(); await wait(850);};
+const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const typeN=async(str,lab)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')===(lab||'০১২৩৪৫৬৭৮৯')[c]).click(); await wait(10);} await wait(250); };
+const bnCount=()=>(q('#root').textContent.match(/[০-৯]/g)||[]).length;
+const toNav=async()=>{ for(let i=0;i<6 && !qa('.nav button').length;i++){ const b=q('[aria-label="ফিরে যান"]')||q('[aria-label="হোমে যান"]'); if(!b) break; b.click(); await wait(); } };
+(async()=>{
+  await w.__run(); await typeN('01711000000'); await typeN('1234');
+  steps.push('bn digits on home '+bnCount());
+  qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); await click(qa('.qa').find(b=>b.textContent.trim()==='সেটিংস'));
+  await click('English (123)'); await wait(100);
+  steps.push('settings page bangla digits left '+bnCount()+' history '+(qa('.card.list .row').find(r=>r.textContent.includes('সংখ্যা ›'))||{}).textContent);
+  await toNav(); qa('.nav button').find(b=>b.textContent.includes('হোম')).click(); await wait(200); steps.push('home bangla digits '+bnCount()+' sample '+((q('.sum')||{}).textContent||'').slice(0,60));
+  await click('বিক্রি'); qa('.tile')[0].click(); await wait(); await click('দাম দিন'); await click('বিক্রি শেষ');
+  steps.push('memo bn digits '+(q('.memo').textContent.match(/[০-৯]/g)||[]).length+' memo text '+q('.memo').textContent.slice(0,80));
+  await toNav(); qa('.nav button').find(b=>b.textContent.includes('খাতা')).click(); await wait(); qa('.card.list .li')[0].click(); await wait(200);
+  steps.push('khata bn digits '+bnCount());
+  // back to bangla
+  await toNav(); qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); await click(qa('.qa').find(b=>b.textContent.trim()==='সেটিংস')); await click('বাংলা (১২৩)'); await wait(100);
+  steps.push('back to bangla, english digits in sum? '+/[0-9]/.test((q('.seg button.on')||{}).textContent));
+  console.log(steps.join('\n')); console.log('ERRORS:',errs.length); errs.slice(0,5).forEach(e=>console.log(' -',e)); process.exit(0);
+})().catch(e=>{console.log('FAIL',e.message); console.log(steps.join('\n')); console.log(errs.slice(0,5)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT');process.exit(1)},60000);

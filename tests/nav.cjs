@@ -1,0 +1,13 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,200));
+w.eval(fs.readFileSync('bundle.js','utf8')); const doc=w.document; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms)); const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+const show=async(who)=>{ const nav=q('.nav'); const line=who+': '+qa('.nav button').map(b=>(b.className.includes('sale')?'['+b.textContent+']':b.textContent)).join(' | ')+' cols '+nav.style.gridTemplateColumns;
+  qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); const g=qa('.group-t').map(x=>x.textContent).join('/'); const items=qa('.qa').map(b=>b.textContent).join(','); console.log(line+'\n   আরো groups: '+g+' items: '+items);
+  qa('button').find(b=>b.textContent.includes('বের হন')).click(); await wait(); };
+(async()=>{ await w.__run();
+ await typeN('01711000000'); await typeN('1234'); await show('মালিক');
+ await typeN('01811111111'); await typeN('1111'); await show('SR সুমন');
+ await typeN('01911222222'); await typeN('2222'); await show('DSR জয়');
+ console.log('ERRORS', errs.length, errs.slice(0,3)); process.exit(0); })();

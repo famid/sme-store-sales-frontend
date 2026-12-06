@@ -1,0 +1,29 @@
+# Dependencies
+node_modules
+tests/node_modules
+
+# Build output
+dist
+dev-dist
+*.local
+
+# Test artifacts
+tests/bundle.js
+tests/*.b.mjs
+tests/state.json
+coverage
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

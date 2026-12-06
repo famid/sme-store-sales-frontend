@@ -1,0 +1,13 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><head><meta name="theme-color" content="#17663F"></head><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.matchMedia = () => ({ matches: false, addEventListener(){}, removeEventListener(){} }); const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,200));
+w.eval(fs.readFileSync('bundle.js','utf8')); const doc=w.document; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms)); const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+(async()=>{ const st=[]; await w.__run();
+ const t=()=>doc.documentElement.dataset.theme||'system';
+ st.push('start '+t()); q('.lg-theme').click(); await wait(); st.push('tap1 '+t()+' meta '+q('meta[name=theme-color]').content); q('.lg-theme').click(); await wait(); st.push('tap2 '+t()+' meta '+q('meta[name=theme-color]').content+' saved '+w.localStorage.getItem('dokan-theme'));
+ await typeN('01811111111'); await typeN('1111');
+ qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); qa('.qa').find(b=>b.textContent.trim()==='সেটিংস').click(); await wait();
+ st.push('staff settings theme seg '+qa('.seg button').map(b=>b.textContent+(b.className.includes('on')?'*':'')).join(','));
+ qa('.seg button').find(b=>b.textContent.includes('লাইট')).click(); await wait(); st.push('after settings '+t());
+ console.log(st.join('\n')); console.log('ERRORS', errs.length, errs.slice(0,3)); process.exit(0); })();

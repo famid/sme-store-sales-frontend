@@ -1,0 +1,30 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.open=()=>{}; w.print=()=>{};
+const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,300)); w.addEventListener('error',e=>errs.push('ERR '+e.message));
+w.eval(fs.readFileSync('bundle.js','utf8'));
+const doc=w.document; const steps=[]; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms));
+const all=()=>[...doc.querySelectorAll('button,a,label')];
+const btn=(t)=>all().find(b=>b.textContent.trim()===t)||all().find(b=>b.textContent.trim().startsWith(t))||all().find(b=>b.textContent.trim().includes(t));
+const click=async(t)=>{const b=typeof t==='string'?btn(t):t; if(!b) throw new Error('no button: '+t); b.click(); await wait(); await wait(850);};
+const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+const toNav=async()=>{ for(let i=0;i<6 && !qa('.nav button').length;i++){ const b=q('[aria-label="ফিরে যান"]'); if(!b) break; b.click(); await wait(); } };
+const more=async()=>{ await toNav(); qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); };
+(async()=>{
+  await w.__run(); await typeN('01811111111'); await typeN('1111'); await more();
+  steps.push('sumon before: '+qa('.group').find(g=>g.textContent.includes('দোকান চালানো'))?.textContent);
+  await click(qa('button').find(b=>b.textContent.includes('বের হন')));
+  await typeN('01711000000'); await typeN('1234'); await more(); await click(qa('.qa').find(b=>b.textContent.trim()==='স্টাফ ও অনুমতি'));
+  qa('.card.list .li').find(b=>b.textContent.includes('সুমন')).click(); await wait();
+  if (btn('এই জনের জন্য বদলান')) await click('এই জনের জন্য বদলান');
+  steps.push('groups '+qa('.sheet .card .small.b').map(x=>x.textContent).join('/'));
+  for (const t of ['ক্যাটাগরি','লাইন','Excel থেকে আনা']) { qa('.sheet label').find(l=>l.textContent.trim().startsWith(t))?.querySelector('input').click(); await wait(); }
+  await click(qa('.sheet .btn-pri')[0]); await more(); await click(qa('button').find(b=>b.textContent.includes('বের হন')));
+  await typeN('01811111111'); await typeN('1111'); await more();
+  steps.push('sumon after: '+qa('.group').find(g=>g.textContent.includes('দোকান চালানো'))?.textContent);
+  await click(qa('.qa').find(b=>b.textContent.trim()==='লাইন')); steps.push('lines page '+(q('.h-title')||{}).textContent);
+  await more(); await click(qa('.qa').find(b=>b.textContent.trim()==='Excel থেকে আনুন')); steps.push('import page '+(q('.h-title')||{}).textContent);
+  console.log(steps.join('\n')); console.log('ERRORS:',errs.length); errs.slice(0,5).forEach(e=>console.log(' -',e)); process.exit(0);
+})().catch(e=>{console.log('FAIL',e.message); console.log(steps.join('\n')); console.log(errs.slice(0,5)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT');process.exit(1)},90000);

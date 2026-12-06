@@ -1,0 +1,28 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.open=()=>{}; w.print=()=>{};
+const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,300)); w.addEventListener('error',e=>errs.push('ERR '+e.message));
+w.eval(fs.readFileSync('bundle.js','utf8'));
+const doc=w.document; const steps=[]; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms));
+const all=()=>[...doc.querySelectorAll('button,a,label')];
+const btn=(t)=>all().find(b=>b.textContent.trim()===t)||all().find(b=>b.textContent.trim().startsWith(t))||all().find(b=>b.textContent.trim().includes(t));
+const click=async(t)=>{const b=typeof t==='string'?btn(t):t; if(!b) throw new Error('no button: '+t); b.click(); await wait(); await wait(850);};
+const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+const toNav=async()=>{ for(let i=0;i<6 && !qa('.nav button').length;i++){ const b=q('[aria-label="ফিরে যান"]'); if(!b) break; b.click(); await wait(); } };
+const hub=async()=>{ await toNav(); qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); await click(qa('.qa').find(b=>b.textContent.trim()==='মাল তৈরি')); };
+(async()=>{
+  await w.__run(); await typeN('01711000000'); await typeN('1234'); await hub();
+  await click('চলছে'); steps.push('running cards '+qa('.card.list .li').map(x=>x.textContent.slice(0,45)).join(' | '));
+  qa('.card.list .li')[0].click(); await wait();
+  steps.push('running page tick section? '+doc.body.textContent.includes('হাতে পেলেন?')+' pending tags '+(doc.body.textContent.match(/মালিক দেখা বাকি/g)||[]).length);
+  steps.push('bar '+qa('.bar button').map(b=>b.textContent).join('/')); await click(qa('.bar .btn-pri')[0]); steps.push('sheet '+(q('.sheet-t')||{}).textContent+' btns '+qa('.sheet button').map(b=>b.textContent).join('/')); await click(qa('.sheet .btn-pri')[0]);
+  await hub(); await click('যাচাই বাকি'); qa('.card.list .li').find(x=>x.textContent.includes('২৫')).click(); await wait();
+  steps.push('review tick section '+doc.body.textContent.includes('হাতে পেলেন?')+' rows '+qa('.card.list input[type=checkbox]').length);
+  qa('.card.list input[type=checkbox]')[0].click(); await wait(); steps.push('confirm '+(q('.sheet-t')||{}).textContent);
+  await click('হ্যাঁ, পেয়েছি'); steps.push('after tick '+(qa('.tiny.in').map(x=>x.textContent).join('|')));
+  await click('ভুল টিক'); steps.push('undo confirm '+(q('.sheet-t')||{}).textContent); await click('হ্যাঁ, ফিরিয়ে নিন');
+  steps.push('after undo ticked '+qa('.card.list input[type=checkbox]').filter(i=>i.checked).length+' log '+doc.body.textContent.includes('ভুল টিক ফিরিয়ে নিলেন'));
+  console.log(steps.join('\n')); console.log('ERRORS:',errs.length); errs.slice(0,5).forEach(e=>console.log(' -',e)); process.exit(0);
+})().catch(e=>{console.log('FAIL',e.message); console.log(steps.join('\n')); console.log(errs.slice(0,5)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT');process.exit(1)},90000);

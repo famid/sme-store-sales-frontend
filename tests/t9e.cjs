@@ -1,0 +1,26 @@
+const H=require('./common.cjs')(); const { w, errs, wait, q, qa, btn, click, sv, pk, navTo, more, login, logout } = H; const st=[];
+(async()=>{ await w.__run(); await login('01711000000','1234');
+ // fully paid delivery memo for শাপলা: 10 × charger, পৌঁছে দিতে হবে, পুরো পেলাম
+ await click('বিক্রি'); for(let i=0;i<10;i++){ qa('.tile')[0].click(); await wait(3);} await click('দাম দিন');
+ await click(qa('.card.li')[0]); qa('.sheet .li').find(b=>b.textContent.includes('শাপলা')).click(); await wait();
+ await click('পৌঁছে দিতে হবে'); await click('পুরো পেলাম'); await click('বিক্রি শেষ');
+ await navTo('হোম'); await click('ডেলিভারি'); qa('label.li input').find(i=>i.closest('label').textContent.includes('শাপলা')).click(); await wait();
+ await click(qa('.chips button').find(b=>b.textContent==='জয়')); await click('ট্রিপ শুরু');
+ await logout(); await login('01911222222','2222'); await click('ডেলিভারি');
+ qa('.card.list .li').find(b=>b.textContent.includes('শাপলা')).click(); await wait();
+ qa('.step button')[0].click(); await wait(); qa('.step button')[0].click(); await wait();
+ st.push('9 box: '+(qa('.card.cardpad.stack').find(c=>c.textContent.includes('বেশি দেওয়া'))||{}).textContent?.slice(0,90));
+ await click('পৌঁছে দিলাম'); st.push('9 without choice: '+(q('.toast')||{}).textContent);
+ await click('নগদ ফেরত দিলাম'); await click('পৌঁছে দিলাম');
+ await click(qa('button').filter(b=>b.textContent.includes('জমা দেওয়ার হিসাব')).pop()); st.push('9 handover cash: '+qa('.sec').find(x=>x.textContent.includes('হাতে ক্যাশ'))?.textContent+' | '+(qa('.row').find(r=>r.textContent.includes('নগদ ফেরত'))||{}).textContent);
+ await logout(); await login('01711000000','1234'); await navTo('খাতা'); qa('.card.list .li').find(b=>b.textContent.includes('শাপলা')).click(); await wait();
+ st.push('9 শাপলা due: '+(q('.num')||{}).textContent);
+ await navTo('আরো'); await click(qa('.qa').find(b=>b.textContent.trim()==='ক্যাশ মেলানো')); const e0=H.expected();
+ await navTo('আরো'); await click(qa('.qa').find(b=>b.textContent.trim()==='ডেলিভারি')); await click('পথে'); qa('.card.list .li').find(b=>b.textContent.includes('আজ')).click(); await wait();
+ st.push('2 trip close: '+qa('.card.list .row, .card.list label').filter(r=>/পকেট|দিলাম/.test(r.textContent)).map(r=>r.textContent).join(' / ')+' | negatives on screen: '+(document=H.doc, (H.doc.body.textContent.match(/৳-|−৳/g)||[]).length));
+ await click('ট্রিপ বন্ধ করুন');
+ await navTo('আরো'); await click(qa('.qa').find(b=>b.textContent.trim()==='ক্যাশ মেলানো'));
+ st.push('2 drawer '+e0+' → '+H.expected()+' | line: '+(qa('.card.cardpad.small').find(c=>c.textContent.includes('ট্রিপের জন্য দিলেন'))||{}).textContent);
+ console.log(st.join('\n')); console.log('ERRORS', errs.length, errs.slice(0,4)); process.exit(0);
+})().catch(e=>{console.log('FAIL', e.message); console.log(st.join('\n')); console.log(errs.slice(0,4)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT'); console.log(st.join('\n')); process.exit(1)},150000);

@@ -1,0 +1,30 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; w.open=()=>{}; w.print=()=>{};
+const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,200));
+w.eval(fs.readFileSync('bundle.js','utf8')); const doc=w.document; const wait=(ms=40)=>new Promise(r=>setTimeout(r,ms)); const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const all=()=>[...doc.querySelectorAll('button,a,label')];
+const btn=(t)=>all().find(b=>b.textContent.trim()===t)||all().find(b=>b.textContent.trim().startsWith(t))||all().find(b=>b.textContent.trim().includes(t));
+const click=async(t)=>{const b=typeof t==='string'?btn(t):t; if(!b) throw new Error('no button: '+t); b.click(); await wait(); await wait(850);};
+const typeN=async(str)=>{ for(const c of str){ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')==='০১২৩৪৫৬৭৮৯'[c]).click(); await wait(10);} await wait(250); };
+const pk=async(ds)=>{ for(const d of ds){ qa('.sheet .keys button').find(b=>b.getAttribute('aria-label')===d).click(); await wait(); } };
+const toNav=async()=>{ for(let i=0;i<8 && !qa('.nav button').length;i++){ const b=q('[aria-label="ফিরে যান"]'); if(!b) break; b.click(); await wait(); } };
+const more=async(t)=>{ await toNav(); qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); await click(qa('.qa').find(b=>b.textContent.trim()===t)); };
+const expected=()=>{ const el=qa('.tiny.muted').find(x=>x.textContent.includes('ড্রয়ারে থাকার কথা')); return el? el.nextElementSibling.textContent : '?'; };
+(async()=>{ const st=[]; await w.__run();
+ await typeN('01911222222'); await typeN('2222');
+ await click('ডেলিভারি'); const row=qa('.card.list .li').find(b=>!b.querySelector('.tag')); row.click(); await wait();
+ await click('বিকাশ/ব্যাংকে পেলাম').catch(async()=>{ await click('টাকা পেলাম'); });
+ const ng=qa('.paytiles button').find(b=>b.textContent.includes('Nagad')); if(ng){ ng.click(); await wait(); }
+ await pk(['১','৫','০','০']); const ti=q('.sheet input[aria-label="TrxID"]'); const sv=Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set; sv.call(ti,'NG1'); ti.dispatchEvent(new w.Event('input',{bubbles:true})); await wait(); await click('যোগ করুন');
+ await click('পৌঁছে দিলাম');
+ const r2=qa('.card.list .li').find(b=>!b.querySelector('.tag')); if(r2){ r2.click(); await wait(); await click('দোকান বন্ধ'); await click('কাল যাবো'); }
+ await toNav(); qa('.nav button').find(b=>b.textContent.includes('আরো')).click(); await wait(); await click(qa('button').find(b=>b.textContent.includes('বের হন')));
+ await typeN('01711000000'); await typeN('1234');
+ await more('ক্যাশ মেলানো'); const e0=q('.card.cardpad .num') ? q('.card.cardpad .num').textContent : ''; st.push('closing expected before: '+e0+' | online: '+(qa('.sec').find(x=>x.textContent.includes('অনলাইনে'))?'yes':'no'));
+ await more('ডেলিভারি'); await click('পথে'); qa('.card.list .li')[0].click(); await wait();
+ st.push('own section: '+(qa('.seg button').map(b=>b.textContent).join('/')));
+ await click('ট্রিপ বন্ধ করুন');
+ await more('ক্যাশ মেলানো'); const e1=q('.card.cardpad .num') ? q('.card.cardpad .num').textContent : ''; st.push('closing expected after cash-out: '+e1+' | online list has জয় Nagad: '+doc.body.textContent.includes('Nagad · জয়'));
+ console.log(st.join('\n')); console.log('ERRORS', errs.length, errs.slice(0,3)); process.exit(0); })().catch(e=>{console.log('FAIL', e.message); console.log(errs.slice(0,3)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT');process.exit(1)},90000);

@@ -1,0 +1,17 @@
+const H=require('./common.cjs')(); const { w, errs, wait, q, qa, btn, click, sv, pk, navTo, login, logout } = H; const st=[];
+const tiles=()=>qa('.grid4 .qa').map(b=>b.textContent).join(' · ');
+(async()=>{ await w.__run();
+ await login('01811111111','1111'); st.push('SR: '+tiles()); await logout();
+ await login('01911222222','2222'); st.push('DSR: '+tiles()); await logout();
+ await login('01711000000','1234'); st.push('Owner: '+tiles());
+ qa('.grid4 .qa').find(b=>b.textContent==='বাকি আদায়').click(); await wait(100);
+ st.push('picker: '+(q('.sheet-t')||{}).textContent+' | first rows: '+qa('.sheet .li').slice(0,3).map(b=>b.textContent.replace(/\s+/g,' ').slice(0,40)).join(' || '));
+ qa('.sheet .li')[0].click(); await wait(100); st.push('pay sheet: '+(q('.sheet-t')||{}).textContent);
+ await pk(['৫','০','০','০']); await click(qa('.sheet .btn-pri').pop()); await wait(100);
+ st.push('done: '+(q('.sheet .card')||{}).textContent+' | buttons: '+qa('.sheet .btn').map(b=>b.textContent).join(' / '));
+ await click('ঠিক আছে');
+ qa('.grid4 .qa').find(b=>b.textContent==='আরো').click(); await wait(100); st.push('আরো opens: '+(q('.h-title')||{}).textContent);
+ await navTo('হোম'); qa('.grid4 .qa').find(b=>b.textContent==='মাল').click(); await wait(100); st.push('মাল opens: '+(q('.h-title')||{}).textContent);
+ console.log(st.join('\n')); console.log('ERRORS', errs.length, errs.slice(0,3)); process.exit(0);
+})().catch(e=>{console.log('FAIL', e.message); console.log(st.join('\n')); console.log(errs.slice(0,3)); process.exit(1);});
+setTimeout(()=>{console.log('TIMEOUT'); console.log(st.join('\n')); process.exit(1)},90000);

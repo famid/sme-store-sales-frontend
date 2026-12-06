@@ -1,0 +1,12 @@
+const { JSDOM } = require('jsdom'); const fs = require('fs');
+const dom = new JSDOM('<!doctype html><div id="root"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://x.test/' });
+const w = dom.window; w.scrollTo=()=>{}; const errs=[]; w.console.error=(...a)=>errs.push(a.join(' ').slice(0,200));
+w.eval(fs.readFileSync('bundle.js','utf8')); const doc=w.document; const wait=(ms=30)=>new Promise(r=>setTimeout(r,ms)); const q=(s)=>doc.querySelector(s); const qa=(s)=>[...doc.querySelectorAll(s)];
+const key=async(d)=>{ qa('.lg-keys button').find(b=>b.getAttribute('aria-label')===d).click(); await wait(15); };
+const typeN=async(str)=>{ for(const c of str) await key('০১২৩৪৫৬৭৮৯'[c]); };
+(async()=>{ const st=[]; await w.__run();
+ st.push('empty: '+q('.lg-phone').textContent+' | pins '+qa('.lg-box').length+' | keys '+qa('.lg-keys button').length+' | go ready '+!!q('.lg-keys .go.ready'));
+ await typeN('0171100000'); st.push('typing: '+q('.lg-phone').textContent);
+ await typeN('0'); st.push('found: '+(q('.lg-who')||{}).textContent+' foot '+q('.lg-foot').textContent);
+ await typeN('123'); st.push('go ready '+!!q('.lg-keys .go.ready')); await typeN('4'); await wait(300); st.push('logged in '+!q('.login'));
+ console.log(st.join('\n')); console.log('ERRORS', errs.length, errs.slice(0,3)); process.exit(0); })();
