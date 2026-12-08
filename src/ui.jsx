@@ -24,7 +24,7 @@ export const digitsMode = () => DIGITS;
 // Document numbers as shown: device code + counter, e.g. A-১০১৮
 let DEV = 'A';
 export const setDevice = (c) => { DEV = c || 'A'; };
-export const dn = (n) => (n == null || n === '' ? '' : DEV + '-' + bn(n));
+export const dn = (n) => (n == null || n === '' ? '' : typeof n === 'string' && n.includes('-') ? bn(n) : DEV + '-' + bn(n));
 export const bn = (v) => (DIGITS === 'en' ? String(v).replace(/[০-৯]/g, (c) => BN.indexOf(c)) : String(v).replace(/[0-9]/g, (d) => BN[d]));
 export const en = (s) => String(s ?? '').replace(/[০-৯]/g, (d) => String(BN.indexOf(d)));
 export const num = (s) => { const n = parseFloat(en(s).replace(/[^0-9.]/g, '')); return isNaN(n) ? 0 : n; };

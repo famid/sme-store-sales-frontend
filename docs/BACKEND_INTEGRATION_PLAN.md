@@ -1,0 +1,73 @@
+# Backend integration plan
+
+Status date: 08/12/2026. Offline from day one is the app's USP: the phone keeps the data.js logic and works offline; the server is the final truth.
+
+Backend: `http://localhost:5500/api/v1` · docs `http://localhost:5500/api-docs` · code `../../backend`.
+Sync rules: backend `docs/rules/01-GLOBAL-RULES.md` section P (rules 66-73). Login rules: backend `docs/specs/auth.md`.
+
+## Decisions
+| # | Decision |
+|---|---|
+| 1 | Empty `VITE_API_URL` = demo mode, unchanged. Set = server mode. |
+| 2 | One shop: straight to home after PIN. Several shops: "কোন দোকান?" list. |
+| 3 | No offline login (auth.md rule 36). A logged-in user keeps working offline with no time limit. |
+| 4 | Device keys: login sends `device_keys` `{ shop_id: key }` (auth.md rule 19). Until the backend accepts it, the app falls back to one key when the phone holds only one. |
+| 5 | First download fails: stay on the loading screen with retry; never open home with half data. Later failures: keep working on local data, retry later. |
+| 6 | Owner role id becomes `'owner'` in the app. |
+| 7 | Counters: max(`last_numbers` + 1, local counter). |
+| 8 | Staff without `cost` get no cost data: use 0, never crash. |
+| 9 | Dues: `openingDue` = server balance − what local history (90 days) adds, so `customerDue` / `supplierDue` match the server. The খাতা's first line then means "due from before the last 90 days". |
+| 10 | Memo numbers: keep the server's full number (e.g. `B-1001`) for display. |
+| 11 | Bucket stock older than 90 days: one "আগের হিসাব" move per bucket (server balance − what the downloaded moves add), dated before the oldest move. |
+| 12 | Money paid while billing stays inside the memo (`pays`). Money collected later on a trip, and refunds, are their own payment lines with `memoNo` + `tripId` (as the app does; the trip cash summary reads them). Changed 08/12/2026. |
+| 13 | `due_entries` (opening / corrections) are not shown as their own খাতা lines; they are inside `openingDue` (decision 9). |
+| 14 | Trip pickups are notes only ("দোকান থেকে নিয়ে এলাম"); copied as they are. |
+| 15 | A closed trip's cash summary comes from `handovers` (kind `trip`) in the same part as trips. |
+| 16 | Supplier returns: skipped for now (no app screen yet; to be built in the frontend later). Supplier due and stock still match the server (server totals). |
+| 17 | Drawer: the phone keeps `settings.cashStart` (morning cash of the first downloaded day) = opening cash + (server's expected today − phone's), so today's drawer matches the server. The setting "প্রথম দিনের সকালের ক্যাশ" is not changed; demo has no `cashStart`. Known limit: skipped supplier-return cash (decision 16) makes days before it show that amount off. |
+
+## Step 1 — login + first download
+| Part | Work | Status |
+|---|---|---|
+| 1a | `.env` / `.env.example`: `VITE_API_URL` | Done |
+| 1b | `src/api.js`: `api()`, token refresh, Bangla errors, tokens, device keys, `serverLogin`, `changePin`, `serverLogout`, `loginInfo`, `lastShopName` | Done |
+| 1c | `App.jsx`: server login, shop picker, `NewPin`, `ServerLoading` placeholder, suspended banner | Done |
+| 1d | Converter part 1 (below) | Done |
+| 1e | Converter part 2: sales, sale lines, payments, due entries, stock moves, price changes; memo number fix; link `owed` to sales | Done |
+| 1f | Converter part 3 (below) | Done (supplier returns skipped, decision 16) |
+
+### Converter part 1
+1. `data.js`: a small `kv` get/set helper (same IndexedDB / localStorage as `repo`).
+2. New `src/sync.js`:
+   - `pull()`: page through `GET /sync/changes?since=|next=` → `{ full, more, next, marker, tables, balances }`. Keep raw rows by table / id in kv `dokan-pos-server`. `full = true` replaces everything. Resume from `next` after a failure; start over if the server refuses it.
+   - `toDb(mirror, loginInfo, prevDb)`: build the `seed()` shape for:
+     - settings (from `shop_settings` + login info)
+     - roles, staff, payment accounts
+     - lines, categories
+     - products: variants, stock from `stock_balances` buckets, cost / lastCost from `product_costs`, batches from `fifo_batches`, owed from `cost_owed`, bom from `product_recipe`
+     - customers (`shop` → `b2b`, `person` → `b2c`), suppliers
+     - history arrays empty (parts 2-3)
+3. `ServerLoading`: run `pull` + `toDb`, save the db, set the session to the staff id, open home. On failure: "ডেটা আনা যায়নি — আবার চেষ্টা করুন" + retry.
+
+### Converter part 3
+Check the backend first for every group; ask the owner only about real mismatches.
+- A. **Orders, trips, returns**
+  - `orders` + `order_lines` → `db.orders`: number kept whole, status, lines, `billNo` (memo number), `billNote`, change note.
+  - `trips` + `trip_memos` → `db.trips`: number, date, person, status, closed by/at, `memoNos` (shop-closed memos stay; trip note "দোকান বন্ধ — মাল ফেরত আনলাম"; a price dispute → note "দাম নিয়ে আপত্তি: …"), pickups from `trip_pickups` (decision 14).
+  - Trip cash (decision 15) from `handovers` kind `trip`: `counted` = counted_amount, `shortCash` = collected − counted, `cashedOut` from own_account_action `cashed` + cashout_charge_amount, `owedToStaff` from repaid_staff, `shortGoods` = `trip_goods_results` `lost`; `handover_payments` → `handedAt` on payments.
+  - Memo delivery status from the latest `delivery_results`: delivered / partial / returned (got qty, receiver, photo); shop_closed → pending; no result on an open trip → onway; else pending.
+  - `returns` → `db.returns`: linked to memo + line; trip returns `transit` until `trip_goods_results`; a replace memo gets `refNo` from `replace_sale_id`.
+- B. **Purchases:** `grns` + `grn_lines` → `db.grns` (number kept whole); `supplier_payments` → `db.supplierPayments`. Supplier returns skipped (decision 16).
+- C. **Production:** `jobs` → `db.jobs`; issued / returned / failed / made / checks rebuilt by replaying `job_entries`, `job_checks`, `job_check_ticks`, `job_entry_removals` in time order.
+- D. **Repairs and losses:** `repairs` → `db.repairs`; `losses` → `db.losses` (reason text from kind). `damaged_actions` are already in moves + losses.
+- E. **Cash:** `expenses` → `db.expenses` (server category codes = app names, all 8 match); `closings` + `closing_fixes` → `db.closings`; `cash_moves` → `db.cashMoves`; `handovers` kind `staff` → `db.handovers`.
+- F. **Other:** `reviews` → "reviewed" marks; `imports` → `db.imports`.
+- G. **Final checks:** dues match the server (decision 9); today's expected drawer matches `balances.drawer`.
+ — upload queue
+- Every `update()` save path (77 calls) also adds a server request to the queue: headers `x-queue-id`, `x-queued-by`, `x-made-at`; device date as `business_date`.
+- Upload oldest first, retry automatically (rule 71). A refused item and its dependents go to "আটকে আছে" with the reason; the rest continue (rule 72).
+- Sync icon with the waiting count (rule 73). Logout warning for unsynced work (auth.md rule 28). Ask the browser for persistent storage.
+
+## Step 3 — the rest
+- C6 date mismatch flag in "দেখে নিন".
+- C7 photo upload.

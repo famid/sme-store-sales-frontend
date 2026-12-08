@@ -87,6 +87,18 @@ export const repo = {
   },
 };
 
+// Other saved values by key (server mirror, …): same IndexedDB / localStorage as `repo`. Errors are thrown.
+export const kv = {
+  async get(k) {
+    if (useIDB()) { const v = await idbDo('readonly', (st) => st.get(k)); return v === undefined ? null : v; }
+    const x = localStorage.getItem(k); return x ? JSON.parse(x) : null;
+  },
+  async set(k, v) {
+    if (useIDB()) { await idbDo('readwrite', (st) => (v == null ? st.delete(k) : st.put(v, k))); return; }
+    if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v));
+  },
+};
+
 // ---------- roles & permissions ----------
 export const PERMS = [
   ['sell', 'বিক্রি ও মেমো', 'কাউন্টারে বিক্রি করে মেমো বানাতে পারবে'],
@@ -140,6 +152,7 @@ export const MOVE = {
   scrap: ['মেরামত হয়নি', 'bad'], loss: ['লস ধরা হলো', 'bad'], tofix: ['মেরামতে পাঠানো', 'bad'],
   void: ['মেমো বাতিল — স্টকে ফিরলো', 'in'],
   issue: ['কারিগরকে দেওয়া', 'out'], ret2: ['কারিগর ফেরত দিল', 'in'], fail: ['তৈরিতে নষ্ট', 'bad'],
+  carry: ['আগের হিসাব', 'in'],
   reserve: ['ডেলিভারির জন্য আলাদা রাখা', 'out'], deliver: ['দোকানে পৌঁছালো', 'out'], back: ['ডেলিভারি থেকে ফিরলো', 'in'], lost: ['ডেলিভারিতে কম পাওয়া গেল', 'bad'],
 };
 // bucket: good | repaired | damaged | repair (waiting in repair line)
@@ -152,7 +165,8 @@ export function mv(d, pid, type, qty, bucket = 'good', ref = '', cost = 0, date,
 export const deviceCode = (d) => (d && d.settings && d.settings.device) || 'A';
 const deviceNum = (code) => code.split('').reduce((a, ch) => a * 26 + (ch.charCodeAt(0) - 64), 0);
 // Document number as shown everywhere: A-1001
-export const docNo = (d, n) => (n == null ? '' : deviceCode(d) + '-' + bnd(n));
+// A server number is kept whole as text ('B-1001', decision 10); a number made here gets this device's code.
+export const docNo = (d, n) => (n == null ? '' : typeof n === 'string' && n.includes('-') ? bnd(n) : deviceCode(d) + '-' + bnd(n));
 export function nextSku(d) { d.settings.skuNo += 1; return deviceCode(d) + '-' + String(d.settings.skuNo).padStart(5, '0'); }
 export function ean13(base12) {
   const s = base12.split('').reduce((a, c, i) => a + Number(c) * (i % 2 ? 3 : 1), 0);
@@ -763,12 +777,13 @@ const mcCache = new WeakMap();
 // yesterday's expected drawer — so a forgotten closing never skips a day.
 export function morningCash(db, d) {
   let memo = mcCache.get(db); if (!memo) { memo = new Map(); mcCache.set(db, memo); }
-  const key = d + '|' + [db.sales, db.payments, db.expenses, db.grns, db.supplierPayments, db.closings || [], db.returns, db.trips || [], db.handovers || [], db.cashMoves || []].map((x) => x.length).join(',') + '|' + (db.closings || []).map((x) => x.date + ':' + x.counted + ':' + (x.out || 0)).join(';') + '|' + db.settings.openingCash;
+  const key = d + '|' + [db.sales, db.payments, db.expenses, db.grns, db.supplierPayments, db.closings || [], db.returns, db.trips || [], db.handovers || [], db.cashMoves || []].map((x) => x.length).join(',') + '|' + (db.closings || []).map((x) => x.date + ':' + x.counted + ':' + (x.out || 0)).join(';') + '|' + db.settings.openingCash + '|' + db.settings.cashStart;
   if (memo.has(key)) return memo.get(key);
   const y = prevDay(d); const yClose = (db.closings || []).find((x) => x.date === y);
   let r;
   if (yClose) { const late = r2(dayCash(db, y).expected - yClose.expected); r = { open: r2(yClose.counted - (yClose.out || 0) + late), prev: yClose, late, missed: false }; }
-  else if (d <= firstDay(db)) r = { open: db.settings.openingCash, prev: null, missed: false };
+  // server mode: cashStart = drawer on the first downloaded day (decision 17); demo has none
+  else if (d <= firstDay(db)) r = { open: db.settings.cashStart != null ? db.settings.cashStart : db.settings.openingCash, prev: null, missed: false };
   else r = { open: dayCash(db, y).expected, prev: null, missed: true };
   memo.set(key, r); return r;
 }

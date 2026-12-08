@@ -13,6 +13,8 @@ import {
   usePaged, PageFoot, groupByMonth, MonthFilter, CategoryPicker, CategoryForm, TagInput, WarrantyPicker, wText,
   Barcode, LabelSheet, ScanSheet, ProductPicker, VariantPick, vName,
 } from './parts.jsx';
+import { SERVER, loginInfo, setOnExpired, serverLogin, changePin, serverLogout, lastShopName } from './api.js';
+import { pull, toDb } from './sync.js';
 
 const { useState, useRef, useLayoutEffect, useEffect } = React;
 const emptyCart = () => ({ items: [], customerId: null, orderId: null, pay: 'cash', cashIn: 0, note: '', changeText: '', reissueOf: null, deliver: null });
@@ -110,11 +112,19 @@ function App({ initial }) {
   setDigits(db.settings.digits); setDataDigits(db.settings.digits); setDevice(db.settings.device);
   const can = (k) => canDo(db, me, k);
   const login = (u) => { hubTab = null; session.set(u.id); setUid(u.id); setStack([{ s: 'home' }]); setCart(emptyCart()); };
-  const logout = () => { hubTab = null; session.set(null); setUid(null); setStack([{ s: 'home' }]); setCart(emptyCart()); };
-  const ctx = { db, setDb, update, go, back, resetTo, say, owner, user, me, can, logout, cart, setCart, depth: stack.length, theme, setTheme };
+  // Server mode (VITE_API_URL set): what the last login answered; null = show the PIN screen.
+  const [srv, setSrv] = useState(() => (SERVER ? loginInfo.get() : null));
+  useEffect(() => { setOnExpired(() => { loginInfo.set(null); session.set(null); setSrv(null); setUid(null); }); return () => setOnExpired(null); }, []);
+  const logout = () => { hubTab = null; session.set(null); setUid(null); setStack([{ s: 'home' }]); setCart(emptyCart()); if (SERVER) { serverLogout(); setSrv(null); } };
+  const ctx = { db, setDb, update, go, back, resetTo, say, owner, user, me, can, logout, cart, setCart, depth: stack.length, theme, setTheme, srv };
   const need = SCREEN_PERM[cur.s];
   const blocked = (OWNER_ONLY.includes(cur.s) && !owner) || (need && !need.some((k) => can(k)));
-  if (!me) return <AppCtx.Provider value={ctx}><div className="app" style={{ paddingBottom: 0 }}><Login onLogin={login} />{toast && <div className="toast" role="status">{toast}</div>}</div></AppCtx.Provider>;
+  const bare = (el) => <AppCtx.Provider value={ctx}><div className="app" style={{ paddingBottom: 0 }}>{el}{toast && <div className="toast" role="status">{toast}</div>}</div></AppCtx.Provider>;
+  if (SERVER && !srv) return bare(<Login onLogin={login} onServerLogin={setSrv} />);
+  if (SERVER && srv.must_change_pin) return bare(<NewPin onDone={setSrv} />);
+  if (SERVER && !me) return bare(<ServerLoading onReady={(d) => { repo.save(d); setDb(d); login({ id: srv.staff.id }); }} />);
+  if (!me) return bare(<Login onLogin={login} />);
+  const suspended = SERVER && srv && srv.shop && srv.shop.status === 'suspended';
   const S = {
     home: Home, sale: Sale, checkout: Checkout, bill: Bill, stock: Stock, product: ProductDetail, productForm: ProductForm,
     purchase: Purchase, assembly: Assembly, khata: Khata, customer: Customer, orders: Orders, orderNew: OrderNew, order: OrderDetail,
@@ -126,6 +136,7 @@ function App({ initial }) {
     <AppCtx.Provider value={ctx}>
       <div className="app">
         {saveFail && <div role="alert" style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--warn-soft)', color: 'var(--warn-t)', padding: '8px 14px', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}><Ic n="warn" s={16} /><span style={{ flex: 1 }}>সেভ হয়নি — ফোনে জায়গা কম হতে পারে। আবার চেষ্টা করুন বা মালিককে জানান।</span><button className="iconbtn" style={{ width: 28, height: 28, color: 'inherit' }} onClick={() => setSaveFail(false)} aria-label="বন্ধ করুন"><Ic n="x" s={14} /></button></div>}
+        {suspended && <div role="alert" style={{ position: 'sticky', top: 0, zIndex: 50, background: 'var(--warn-soft)', color: 'var(--warn-t)', padding: '8px 14px', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}><Ic n="warn" s={16} /><span style={{ flex: 1 }}>দোকান সাময়িক বন্ধ — শুধু দেখা যাবে, নতুন কিছু জমা হবে না। সাপোর্টে যোগাযোগ করুন।</span></div>}
         {blocked ? <OwnerOnly /> : <S key={stack.length + cur.s + (db.settings.digits || 'bn')} {...cur} />}
         {NAV_SCREENS.includes(cur.s) && <BottomNav cur={cur.s} />}
         {toast && <div className="toast" role="status">{toast}</div>}
@@ -274,16 +285,29 @@ function PayLines({ lines, total, onChange, allowCredit = true, dueLabel = 'ব�
 const fmtPhone = (d) => bn(d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d);
 const THEME_NAMES = { system: 'ফোনের মতো', light: 'লাইট', dark: 'ডার্ক' };
 const THEME_ICON = { system: 'device', light: 'sun', dark: 'moon' };
-function Login({ onLogin }) {
+function Login({ onLogin, onServerLogin }) {
   const { db, say, theme, setTheme, update } = useApp();
   const [phone, setPhone] = useState(''); const [pin, setPin] = useState('');
   const [field, setField] = useState('phone'); const [err, setErr] = useState(''); const [demo, setDemo] = useState(false);
+  const [busy, setBusy] = useState(false); const [shops, setShops] = useState(null); // server: "কোন দোকান?" list
   const digits = (x) => (x || '').replace(/\D/g, '');
   const u = phone.length === 11 ? db.staff.find((x) => digits(x.phone) === phone) : null;
-  const ready = !!u && pin.length === 4;
+  const ready = (SERVER ? phone.length === 11 : !!u) && pin.length === 4 && !busy;
   const tries = () => { try { return JSON.parse(localStorage.getItem('dokan-pin-tries') || '{}'); } catch (e) { return {}; } };
   const saveTries = (o) => { try { localStorage.setItem('dokan-pin-tries', JSON.stringify(o)); } catch (e) { /* ignore */ } };
+  // Server mode: the server checks the PIN and the lock (auth.md rules 1-5); one shop -> straight in.
+  const serverSubmit = async (p, shopId) => {
+    setBusy(true); setErr('');
+    try {
+      const r = await serverLogin(phone, p, shopId);
+      if (r.choose) { setShops(r.choose); return; }
+      setShops(null); onServerLogin(r); say('স্বাগতম, ' + r.staff.name);
+    } catch (e) {
+      setShops(null); setErr(e.message); setPin('');
+    } finally { setBusy(false); }
+  };
   const submit = (p = pin) => {
+    if (SERVER) { if (!busy) serverSubmit(p); return; }
     if (!u) { setErr('এই নম্বরে কোনো অ্যাকাউন্ট নেই'); setField('phone'); return; }
     const all = tries(); const tr = all[phone] || { n: 0, until: 0, locks: 0 };
     if (tr.until > Date.now()) { setErr('অনেকবার ভুল পিন — ' + bn(Math.ceil((tr.until - Date.now()) / 60000)) + ' মিনিট পরে চেষ্টা করুন'); setPin(''); return; }
@@ -304,16 +328,17 @@ function Login({ onLogin }) {
     setPhone(d); setErr('');
     if (d.length === 11) {
       const f = db.staff.find((x) => digits(x.phone) === d);
-      if (f) { setField('pin'); setPin(''); } else setErr('এই নম্বরে কোনো অ্যাকাউন্ট নেই');
+      if (f || SERVER) { setField('pin'); setPin(''); } else setErr('এই নম্বরে কোনো অ্যাকাউন্ট নেই');
     }
   };
   const press = (k) => {
-    if (k === 'go') { if (ready) submit(); else if (field === 'phone' && phone.length < 11) setErr('১১ সংখ্যার মোবাইল নম্বর দিন'); else if (u) setField('pin'); return; }
+    if (k === 'go') { if (ready) submit(); else if (field === 'phone' && phone.length < 11) setErr('১১ সংখ্যার মোবাইল নম্বর দিন'); else if (u || (SERVER && phone.length === 11)) setField('pin'); return; }
     if (field === 'phone') {
       if (k === 'del') { setNumber(phone.slice(0, -1)); return; }
       if (phone.length < 11) setNumber(phone + k);
       return;
     }
+    if (busy) return;
     setErr('');
     if (k === 'del') { if (pin.length) setPin(pin.slice(0, -1)); else setField('phone'); return; }
     if (pin.length >= 4) return;
@@ -337,7 +362,7 @@ function Login({ onLogin }) {
           <button className="lg-theme" onClick={() => { const nx = { system: 'light', light: 'dark', dark: 'system' }[theme] || 'light'; setTheme(nx); say('থিম: ' + THEME_NAMES[nx]); }} aria-label={'থিম: ' + THEME_NAMES[theme] + ' — বদলাতে চাপুন'}><Ic n={THEME_ICON[theme]} s={16} /></button>
           <span className="lg-sync" title={online ? 'অনলাইন' : 'অফলাইন — নেট এলে উঠে যাবে'} aria-label={online ? 'অনলাইন' : 'অফলাইন'}><Ic n={online ? 'wifi' : 'wifioff'} s={16} /></span>
           <span className="lg-logo"><Ic n="book" s={28} /></span>
-          <div className="lg-title">{db.settings.shop}</div>
+          <div className="lg-title">{SERVER ? lastShopName() || 'দোকান খাতা' : db.settings.shop}</div>
           <div className="lg-sub">আসসালামু আলাইকুম — নম্বর আর পিন দিন</div>
         </div>
         <div className="lg-body">
@@ -351,12 +376,14 @@ function Login({ onLogin }) {
           </button>
           {u && <div className="lg-who"><Ic n="user" s={14} />{u.name} · {role}</div>}
           <span className="lg-lb" style={{ marginTop: u ? 18 : 26 }}>{bn('4')} সংখ্যার পিন</span>
-          <button className="lg-pins" onClick={() => u && setField('pin')} aria-label={'পিন ' + bn(pin.length) + ' সংখ্যা দেওয়া হয়েছে'}>
+          <button className="lg-pins" onClick={() => (u || (SERVER && phone.length === 11)) && setField('pin')} aria-label={'পিন ' + bn(pin.length) + ' সংখ্যা দেওয়া হয়েছে'}>
             {[0, 1, 2, 3].map((i) => <span key={i} className={'lg-box' + (i < pin.length ? ' full' : '') + (field === 'pin' && i === pin.length ? ' on' : '')}>{i < pin.length && <span className="lg-dot" />}</span>)}
           </button>
           {err && <div className="lg-err" role="alert"><Ic n="warn" s={15} />{err}</div>}
           <div className="lg-foot">
-            {field === 'pin' && u ? 'পিন ভুলে গেছেন? মালিককে বলুন'
+            {busy ? 'যাচাই হচ্ছে…'
+              : field === 'pin' && (u || SERVER) ? 'পিন ভুলে গেছেন? মালিককে বলুন'
+              : SERVER ? null
               : <button className="lg-link" onClick={() => setDemo(true)}>ডেমো অ্যাকাউন্ট দেখুন</button>}
           </div>
         </div>
@@ -370,6 +397,18 @@ function Login({ onLogin }) {
           ))}
         </div>
       </div>
+      {shops && <Sheet title="কোন দোকান?" onClose={() => { setShops(null); setPin(''); }}>
+        <div className="card list">
+          {shops.map((x) => (
+            <button key={x.shop_id} className="li" disabled={busy} onClick={() => serverSubmit(pin, x.shop_id)}>
+              <span className="ava"><Ic n="book" s={16} /></span>
+              <span className="b" style={{ flex: 1 }}>{x.name}</span>
+              <Ic n="next" s={18} />
+            </button>
+          ))}
+        </div>
+        <div className="tiny muted" style={{ marginTop: 8 }}>এই নম্বর একাধিক দোকানে আছে — কোনটিতে ঢুকবেন?</div>
+      </Sheet>}
       {demo && <Sheet title="ডেমো অ্যাকাউন্ট" onClose={() => setDemo(false)}>
         <div className="card list">
           {db.staff.filter((x) => x.active).map((x) => (
@@ -382,6 +421,79 @@ function Login({ onLogin }) {
         </div>
         <div className="tiny muted" style={{ marginTop: 8 }}>চাপ দিলে নম্বর বসবে, তারপর পিন দিন।</div>
       </Sheet>}
+    </div>
+  );
+}
+
+/* Server mode: a PIN reset by the platform admin must be replaced before anything else (auth.md rule 37). */
+function NewPin({ onDone }) {
+  const { say, logout } = useApp();
+  const [first, setFirst] = useState(null); const [pin, setPin] = useState('');
+  const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const save = async (p) => {
+    if (!first) { setFirst(p); setPin(''); return; }
+    if (p !== first) { setErr('দুইবার একই পিন দিন — আবার শুরু করুন'); setFirst(null); setPin(''); return; }
+    setBusy(true);
+    try { const info = await changePin(p); say('নতুন পিন সেট হলো'); onDone(info); } catch (e) { setErr(e.message); setFirst(null); setPin(''); } finally { setBusy(false); }
+  };
+  const press = (k) => {
+    if (busy || k === 'go') return;
+    setErr('');
+    if (k === 'del') { setPin(pin.slice(0, -1)); return; }
+    if (pin.length >= 4) return;
+    const p = pin + k; setPin(p);
+    if (p.length === 4) setTimeout(() => save(p), 150);
+  };
+  React.useEffect(() => {
+    const onKey = (e) => { if (/^[0-9]$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  });
+  return (
+    <div className="login">
+      <div className="lg-col">
+        <div className="lg-top">
+          <span className="lg-logo"><Ic n="book" s={28} /></span>
+          <div className="lg-title">নতুন পিন</div>
+          <div className="lg-sub">{first ? 'নতুন পিন আবার দিন' : 'আগে নতুন পিন সেট করুন — ৪ সংখ্যা'}</div>
+        </div>
+        <div className="lg-body">
+          <span className="lg-lb">{bn('4')} সংখ্যার নতুন পিন</span>
+          <div className="lg-pins" aria-label={'পিন ' + bn(pin.length) + ' সংখ্যা দেওয়া হয়েছে'}>
+            {[0, 1, 2, 3].map((i) => <span key={i} className={'lg-box' + (i < pin.length ? ' full' : '') + (i === pin.length ? ' on' : '')}>{i < pin.length && <span className="lg-dot" />}</span>)}
+          </div>
+          {err && <div className="lg-err" role="alert"><Ic n="warn" s={15} />{err}</div>}
+          <div className="lg-foot">{busy ? 'সেভ হচ্ছে…' : <button className="lg-link" onClick={logout}>বের হন</button>}</div>
+        </div>
+      </div>
+      <div className="lg-panel">
+        <div className="lg-keys">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'go'].map((k) => (
+            <button key={k} className={k === 'del' ? 'fn' : k === 'go' ? 'go' : ''} onClick={() => press(k)} aria-label={k === 'del' ? 'মুছুন' : k === 'go' ? 'ঢুকুন' : bn(k)}>
+              {k === 'del' ? <Ic n="del" s={24} /> : k === 'go' ? <Ic n="next" s={24} w={2.4} /> : bn(k)}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Server mode: first download after login (decision 5: never open home with half data; retry on failure). */
+function ServerLoading({ onReady }) {
+  const { db, srv, logout } = useApp();
+  const [err, setErr] = useState(false); const [n, setN] = useState(0);
+  useEffect(() => {
+    let on = true; setErr(false);
+    pull().then((m) => { if (on) onReady(toDb(m, srv, db)); }).catch(() => { if (on) setErr(true); });
+    return () => { on = false; };
+  }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12, color: 'var(--ink2)', padding: 16, textAlign: 'center' }}>
+      <span className="lg-logo"><Ic n="book" s={28} /></span>
+      {err
+        ? <><span className="small" role="alert">ডেটা আনা যায়নি — আবার চেষ্টা করুন</span><button className="btn" onClick={() => setN(n + 1)}>আবার চেষ্টা করুন</button></>
+        : <span className="small">ডেটা আনা হচ্ছে…</span>}
+      <button className="lg-link" onClick={logout}>বের হন</button>
     </div>
   );
 }
