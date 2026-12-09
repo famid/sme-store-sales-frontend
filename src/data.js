@@ -638,7 +638,8 @@ export const pById = (db, id) => db.products.find((p) => p.id === id);
 export const cById = (db, id) => db.customers.find((c) => c.id === id);
 export const sById = (db, id) => db.suppliers.find((s) => s.id === id);
 export const kById = (db, id) => db.categories.find((k) => k.id === id);
-export const saleByNo = (db, no) => db.sales.find((s) => s.no === no);
+// A memo made on this phone is first a plain number (1001); once the server has it, it is 'BK-1001' — find it either way.
+export const saleByNo = (db, no) => db.sales.find((s) => s.no === no) || (typeof no === 'number' ? db.sales.find((s) => s.no === deviceCode(db) + '-' + no) : null) || null;
 export const live = (db) => db.sales.filter((s) => !s.cancelled);
 export const grnByNo = (db, no) => db.grns.find((g) => g.no === no);
 // Round a memo total for cash: off | near (nearest taka) | down (customer's favour)
