@@ -1,4 +1,5 @@
 import React from 'react';
+import { api } from './api.js';
 import { uid, kById, catPath, W_UNITS, matchProduct, byBarcode, vOf, logTo } from './data.js';
 import { useApp, bn, tk, Ic, Circle, Sheet, Stepper, listen } from './ui.jsx';
 
@@ -51,14 +52,14 @@ export function MonthFilter({ rows, value, onChange, key = 'date' }) {
 
 /* ---------- category picker: search, two levels shown, create inline ---------- */
 export function CategoryPicker({ onPick, onClose, allowAny, topOnly, title = 'ক্যাটাগরি বাছুন' }) {
-  const { db, update, say } = useApp();
+  const { db, update, say, online } = useApp();
   const [q, setQ] = useState(''); const [open, setOpen] = useState(null); const [add, setAdd] = useState(false);
   const tops = db.categories.filter((k) => !k.parentId);
   const kids = (id) => db.categories.filter((k) => k.parentId === id);
   const recent = (db.recentCats || []).map((id) => kById(db, id)).filter(Boolean).filter((k) => !topOnly || !k.parentId).slice(0, 4);
   const found = q.trim() ? db.categories.filter((k) => (!topOnly || !k.parentId) && k.name.includes(q.trim())).slice(0, 60) : null;
   const pick = (k) => { if (k) update((d) => { d.recentCats = [k.id, ...(d.recentCats || []).filter((x) => x !== k.id)].slice(0, 6); }, true); onPick(k); };
-  if (add) return <CategoryForm topOnly={topOnly} onClose={() => setAdd(false)} onSave={(k) => { update((d) => { const n = { ...k, log: [] }; logTo(n, 'নতুন ক্যাটাগরি তৈরি হলো'); d.categories.push(n); }); say(k.name + ' তৈরি হলো'); pick(k); }} />;
+  if (add) return <CategoryForm topOnly={topOnly} onClose={() => setAdd(false)} onSave={(k) => online(() => api('/categories', { method: 'POST', body: { id: k.id, name: k.name, parent_id: k.parentId || null } }), () => { update((d) => { const n = { ...k, log: [] }; logTo(n, 'নতুন ক্যাটাগরি তৈরি হলো'); d.categories.push(n); }); say(k.name + ' তৈরি হলো'); pick(k); })} />;
   const Row = ({ k, sub }) => {
     const ch = !topOnly && !k.parentId ? kids(k.id) : [];
     return (

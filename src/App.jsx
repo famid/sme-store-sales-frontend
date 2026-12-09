@@ -2133,7 +2133,7 @@ function readPhoto(file, done) {
   r.readAsDataURL(file);
 }
 function LineChips({ value, onChange, all = true, canAdd }) {
-  const { db, update, say, can } = useApp();
+  const { db, update, say, can, online } = useApp();
   const [add, setAdd] = useState(false); const [name, setName] = useState('');
   return (
     <>
@@ -2144,7 +2144,7 @@ function LineChips({ value, onChange, all = true, canAdd }) {
       </div>
       {add && <Sheet title="নতুন লাইন" onClose={() => setAdd(false)}>
         <div className="stack"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="চরফ্যাশন লাইন" aria-label="লাইনের নাম" />
-          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } const id = uid('l'); update((d) => { const l = { id, name: name.trim(), log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); onChange(id); setName(''); setAdd(false); }}>রাখুন</button></div>
+          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } const id = uid('l'); const nm = name.trim(); online(() => api('/lines', { method: 'POST', body: { id, name: nm } }), () => { update((d) => { const l = { id, name: nm, log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); onChange(id); setName(''); setAdd(false); }); }}>রাখুন</button></div>
       </Sheet>}
     </>
   );
@@ -2303,7 +2303,7 @@ function Customer({ cid }) {
   );
 }
 function Lines() {
-  const { db, go, update, say } = useApp();
+  const { db, go, update, say, online } = useApp();
   const [add, setAdd] = useState(false); const [name, setName] = useState('');
   const stat = (lid) => { const cs = db.customers.filter((c) => c.line === lid); return { n: cs.length, due: cs.reduce((a, c) => a + customerDue(db, c.id), 0), req: db.orders.filter((o) => o.status === 'request' && cs.some((c) => c.id === o.customerId)).length }; };
   const none = stat('');
@@ -2323,13 +2323,13 @@ function Lines() {
       </div>
       {add && <Sheet title="নতুন লাইন" onClose={() => setAdd(false)}>
         <div className="stack"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="চরফ্যাশন লাইন" aria-label="লাইনের নাম" />
-          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } update((d) => { const l = { id: uid('l'), name: name.trim(), log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); setName(''); setAdd(false); }}>রাখুন</button></div>
+          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } const id = uid('l'); const nm = name.trim(); online(() => api('/lines', { method: 'POST', body: { id, name: nm } }), () => { update((d) => { const l = { id, name: nm, log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); setName(''); setAdd(false); }); }}>রাখুন</button></div>
       </Sheet>}
     </>
   );
 }
 function LineDetail({ lid }) {
-  const { db, go, update, say, back } = useApp();
+  const { db, go, update, say, back, online } = useApp();
   const l = db.lines.find((x) => x.id === lid);
   const [edit, setEdit] = useState(false); const [name, setName] = useState(l ? l.name : '');
   const list = db.customers.filter((c) => (c.line || '') === lid).map((c) => ({ c, due: customerDue(db, c.id) })).sort((a, b) => b.due - a.due);
@@ -2348,15 +2348,15 @@ function LineDetail({ lid }) {
       {edit && <Sheet title="লাইন বদলান" onClose={() => setEdit(false)}>
         <div className="stack">
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} aria-label="লাইনের নাম" />
-          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) return; update((d) => { const l = d.lines.find((x) => x.id === lid); if (l.name !== name.trim()) logTo(l, 'নাম ' + l.name + ' › ' + name.trim()); l.name = name.trim(); }); setEdit(false); }}>রাখুন</button>
-          <button className="btn btn-sec btn-full" style={{ color: 'var(--out)', borderColor: 'var(--out)', fontSize: 15 }} onClick={() => { update((d) => { d.lines = d.lines.filter((x) => x.id !== lid); d.customers.forEach((c) => { if (c.line === lid) c.line = ''; }); }); say('লাইন মুছে গেল, দোকানগুলো “লাইন নেই” তে গেল'); back(); }}>লাইন মুছুন</button>
+          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) return; const nm = name.trim(); online(() => api('/lines/' + lid, { method: 'PATCH', body: { name: nm } }), () => { update((d) => { const l = d.lines.find((x) => x.id === lid); if (l.name !== nm) logTo(l, 'নাম ' + l.name + ' › ' + nm); l.name = nm; }); setEdit(false); }); }}>রাখুন</button>
+          <button className="btn btn-sec btn-full" style={{ color: 'var(--out)', borderColor: 'var(--out)', fontSize: 15 }} onClick={() => online(() => api('/lines/' + lid, { method: 'DELETE' }), () => { update((d) => { d.lines = d.lines.filter((x) => x.id !== lid); d.customers.forEach((c) => { if (c.line === lid) c.line = ''; }); }); say('লাইন মুছে গেল, দোকানগুলো “লাইন নেই” তে গেল'); back(); })}>লাইন মুছুন</button>
         </div>
       </Sheet>}
     </>
   );
 }
 function Categories() {
-  const { db, update, say } = useApp();
+  const { db, update, say, online } = useApp();
   const [q, setQ] = useState(''); const [open, setOpen] = useState(null); const [form, setForm] = useState(null);
   const count = (id) => db.products.filter((p) => inCat(db, p, id)).length;
   const kids = (id) => db.categories.filter((k) => k.parentId === id);
@@ -2364,7 +2364,7 @@ function Categories() {
   const [shown, sentinel, more] = usePaged('cat:' + q, tops.length);
   const del = (k) => {
     if (count(k.id) || kids(k.id).length) { say('এই ক্যাটাগরিতে মাল বা ভাগ আছে — আগে সরান'); return; }
-    update((d) => { d.categories = d.categories.filter((x) => x.id !== k.id); }); say(k.name + ' মুছে গেল');
+    online(() => api('/categories/' + k.id, { method: 'DELETE' }), () => { update((d) => { d.categories = d.categories.filter((x) => x.id !== k.id); }); say(k.name + ' মুছে গেল'); });
   };
   return (
     <>
@@ -2394,7 +2394,7 @@ function Categories() {
         <PageFoot shown={shown} total={tops.length} sentinel={sentinel} more={more} />
       </div>
       {form && <CategoryForm init={form.init || (form.parent ? { id: null, name: '', parentId: form.parent } : null)} onClose={() => setForm(null)}
-        onSave={(k) => { update((d) => { const ex = k.id && d.categories.find((x) => x.id === k.id); if (ex) { if (ex.name !== k.name) logTo(ex, 'নাম ' + ex.name + ' › ' + k.name); if (ex.parentId !== k.parentId) logTo(ex, 'উপরের ক্যাটাগরি বদলালো'); Object.assign(ex, { name: k.name, parentId: k.parentId }); } else { const n = { ...k, id: uid('k'), log: [] }; logTo(n, 'নতুন ক্যাটাগরি তৈরি হলো'); d.categories.push(n); } }); setForm(null); say('রাখা হলো'); }} />}
+        onSave={(k) => online(() => catCall(db, k), () => { update((d) => { const ex = k.id && d.categories.find((x) => x.id === k.id); if (ex) { if (ex.name !== k.name) logTo(ex, 'নাম ' + ex.name + ' › ' + k.name); if (ex.parentId !== k.parentId) logTo(ex, 'উপরের ক্যাটাগরি বদলালো'); Object.assign(ex, { name: k.name, parentId: k.parentId }); } else { const n = { ...k, id: uid('k'), log: [] }; logTo(n, 'নতুন ক্যাটাগরি তৈরি হলো'); d.categories.push(n); } }); setForm(null); say('রাখা হলো'); })} />}
     </>
   );
 }
@@ -3148,10 +3148,25 @@ function HistoryPage({ src, title }) {
 }
 function Section({ t, children }) { return <div className="card cardpad stack" style={{ gap: 10 }}><div className="b">{t}</div>{children}</div>; }
 function Check({ label, value, onChange }) { return <label className="row small" style={{ justifyContent: 'flex-start', gap: 10 }}><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} style={{ width: 22, height: 22, accentColor: 'var(--brand)' }} />{label}</label>; }
+// ---------- server mode: shop settings + payment accounts bodies (step 2g-2) ----------
+const setBody = (x) => ({ address: x.address || null, phone: x.phone || null, costing: x.costing, rounding: x.rounding, opening_cash_amount: x.openingCash || 0,
+  digits: x.digits || 'bn', trx_required: !!x.trxRequired, printer_width: Number(x.printer) || 58,
+  barcode_label: { on: !!x.barcode.on, size: x.barcode.size, show_price: !!x.barcode.showPrice, show_shop: !!x.barcode.showShop, after_grn: !!x.barcode.afterGrn } });
+const catCall = (db, k) => (db.categories.some((x) => x.id === k.id)
+  ? api('/categories/' + k.id, { method: 'PATCH', body: { name: k.name, parent_id: k.parentId || null } })
+  : api('/categories', { method: 'POST', body: { id: k.id, name: k.name, parent_id: k.parentId || null } }));
+const accBody = (db, a) => ({ name: a.name, number: a.number, holder_staff_id: a.holder === 'owner' ? (db.staff.find((u) => u.role === 'owner') || {}).id : a.holder, charge_percent: a.charge || null });
+
 function Settings() {
-  const { db, update: rawUpdate, say, setDb, owner, me, logout, theme, setTheme } = useApp();
-  // every settings change is written to the settings history
-  const update = (fn, quiet, what) => rawUpdate((d) => { fn(d); if (what) { d.settingsLog = d.settingsLog || []; logTo({ log: d.settingsLog }, what); } }, quiet);
+  const { db, update: rawUpdate, say, setDb, owner, me, logout, theme, setTheme, online } = useApp();
+  // every settings change is written to the settings history. Server mode (decision 18): online only;
+  // `call` = the server request (payment accounts); without it the changed shop settings are sent.
+  const update = (fn, quiet, what, call) => {
+    const apply = () => rawUpdate((d) => { fn(d); if (what) { d.settingsLog = d.settingsLog || []; logTo({ log: d.settingsLog }, what); } }, quiet);
+    if (!SERVER) return apply();
+    if (!call) { const n = clone(db); fn(n); const body = diff(setBody(db.settings), setBody(n.settings)); call = Object.keys(body).length ? () => api('/shop-settings', { method: 'PATCH', body }) : null; }
+    return call ? online(call, apply) : apply();
+  };
   const [confirm, setConfirm] = useState(null); const [shop, setShop] = useState(false);
   const [f, setF] = useState({ shop: db.settings.shop, address: db.settings.address, phone: db.settings.phone });
   const bc = db.settings.barcode;
@@ -4044,10 +4059,12 @@ function PayAccounts({ update }) {
   const save = () => {
     if (!f.name.trim() || !f.number.trim()) { say('নাম আর নম্বর দিন'); return; }
     const rec = { ...f, name: f.name.trim(), number: f.number.trim(), charge: f.charge ? Number(f.charge) : null };
-    update((d) => { d.settings.payAccounts = d.settings.payAccounts || []; const i = d.settings.payAccounts.findIndex((a) => a.id === rec.id); if (i >= 0) d.settings.payAccounts[i] = rec; else d.settings.payAccounts.push({ ...rec, id: uid('a') }); }, false, 'টাকা নেওয়ার মাধ্যম: ' + PAY_TYPES[rec.type][0] + ' · ' + rec.name + (f.id ? ' বদলালো' : ' যোগ হলো'));
+    const id = rec.id || uid('a'); const old = accs.find((a) => a.id === rec.id);
+    const call = () => (old ? api('/payment-accounts/' + id, { method: 'PATCH', body: diff(accBody(db, old), accBody(db, rec)) }) : api('/payment-accounts', { method: 'POST', body: { id, type: rec.type, ...accBody(db, rec) } }));
+    update((d) => { d.settings.payAccounts = d.settings.payAccounts || []; const i = d.settings.payAccounts.findIndex((a) => a.id === rec.id); if (i >= 0) d.settings.payAccounts[i] = rec; else d.settings.payAccounts.push({ ...rec, id }); }, false, 'টাকা নেওয়ার মাধ্যম: ' + PAY_TYPES[rec.type][0] + ' · ' + rec.name + (f.id ? ' বদলালো' : ' যোগ হলো'), call);
     setF(null);
   };
-  const del = () => { update((d) => { d.settings.payAccounts = d.settings.payAccounts.filter((a) => a.id !== f.id); }, false, 'টাকা নেওয়ার মাধ্যম মুছলো: ' + f.name); setF(null); };
+  const del = () => { const id = f.id; update((d) => { d.settings.payAccounts = d.settings.payAccounts.filter((a) => a.id !== id); }, false, 'টাকা নেওয়ার মাধ্যম মুছলো: ' + f.name, () => api('/payment-accounts/' + id, { method: 'DELETE' })); setF(null); };
   return (
     <>
       <div className="card list">
