@@ -1733,7 +1733,7 @@ function MakerPick({ value, onChange }) {
   );
 }
 function JobNew({ pid: initPid }) {
-  const { db, update, say, back, go, me, user, owner, can } = useApp();
+  const { db, update, say, back, go, me, user, owner, can, online } = useApp();
   const [who, setWho] = useState(() => { if (!owner) return me.id; const m = makersOf(db).find((u) => u.role !== 'owner'); return m ? m.id : me.id; });
   const [pid, setPid] = useState(initPid || null); const [pick, setPick] = useState(!initPid);
   const [qty, setQty] = useState(10);
@@ -1747,8 +1747,10 @@ function JobNew({ pid: initPid }) {
     if (short.length) { say('যন্ত্রাংশ কম আছে — আগে যন্ত্রাংশ কিনুন বা লক্ষ্য কমান'); return; }
     let id = null;
     const w = db.staff.find((u) => u.id === who) || me;
-    update((d) => { const j = jobStart(d, { pid, target: qty, labour: 0, start: today(), byId: w.id, by: w.name }); if (w.id !== me.id) j.entries.push({ t: stamp(), by: user, kind: 'start', qty: 0, text: 'কাজ দিলেন ' + user + ' → ' + w.name }); id = j.id; });
-    hubTab = 'running'; say(who === me.id ? 'কাজ শুরু হলো — যন্ত্রাংশ আপনার হাতে' : 'কাজ দেওয়া হলো — যন্ত্রাংশ ' + w.name + 'এর হাতে'); back();
+    const jid = uid('j');
+    online(() => api('/jobs', { method: 'POST', body: { id: jid, product_id: pid, variant_id: p.variants[0].id, target_qty: qty, maker_staff_id: w.id, business_date: today() } }), () => {
+    update((d) => { const j = jobStart(d, { pid, target: qty, labour: 0, start: today(), byId: w.id, by: w.name }); j.id = jid; if (w.id !== me.id) j.entries.push({ t: stamp(), by: user, kind: 'start', qty: 0, text: 'কাজ দিলেন ' + user + ' → ' + w.name }); id = j.id; });
+    hubTab = 'running'; say(who === me.id ? 'কাজ শুরু হলো — যন্ত্রাংশ আপনার হাতে' : 'কাজ দেওয়া হলো — যন্ত্রাংশ ' + w.name + 'এর হাতে'); back(); });
   };
   return (
     <>
@@ -1775,8 +1777,24 @@ function JobNew({ pid: initPid }) {
     </>
   );
 }
+// ---------- server mode: production (step 2f). Maker entries + removal are queued; the rest is online only. ----------
+// Called inside update() with the entry the data.js helper just wrote (its id is the server's id too).
+function qJobEntry(key, job, e) {
+  if (!SERVER || !e) return;
+  const body = { id: e.id, kind: e.kind, business_date: today(), ...(e.kind === 'fail' ? { parts: e.parts.map((x) => ({ part_id: x.pid, qty: x.qty })) } : { qty: e.qty }), ...(e.pid ? { part_id: e.pid } : {}) };
+  enqueue({ key, path: '/jobs/' + job.id + '/entries', makes: [e.id], uses: [job.id], label: 'কাজ ' + dn(job.no) + ' · ' + ({ take: 'যন্ত্রাংশ নিলাম', return: 'ফেরত দিলাম', made: 'বানালাম', fail: 'নষ্ট' })[e.kind] + ' ' + bn(e.qty), body });
+}
+const jobPost = (id, what, body) => api('/jobs/' + id + '/' + what, { method: 'POST', body: { business_date: today(), ...body } });
+// the owner's tick names the server's check: the entry that made it has the same id on both sides
+async function checkIdOf(db, fresh, job, c) {
+  const e = job.entries.find((x) => x.ref === c.id); const n = await fresh(); const nj = n.jobs.find((x) => x.id === job.id);
+  const ne = e && nj && nj.entries.find((x) => x.id === e.id);
+  if (!ne || !ne.ref) throw new Error('সার্ভারে খুঁজে পাওয়া যায়নি — একটু পরে আবার চেষ্টা করুন');
+  return ne.ref;
+}
+
 function JobPage({ id }) {
-  const { db, update, say, owner, me, user, back, can } = useApp();
+  const { db, update, say, owner, me, user, back, can, online } = useApp();
   const j = (db.jobs || []).find((x) => x.id === id);
   const [add, setAdd] = useState(null); const [n, setN] = useState(1); const [part, setPart] = useState(null);
   const [priceFor, setPriceFor] = useState(false); const [reassign, setReassign] = useState(false); const [confirm, setConfirm] = useState(false);
@@ -1800,7 +1818,7 @@ function JobPage({ id }) {
       if (!failList.length) { say('কোন যন্ত্রাংশ নষ্ট হলো লিখুন'); return; }
       if (failList.some((x) => x.qty > Math.max(0, held[x.pid] || 0))) { say('হাতে এত যন্ত্রাংশ নেই'); return; }
       if (!dupOk && j.entries.some((e) => !e.removed && e.kind === 'fail' && e.by === user && (e.parts || []).map((x) => x.pid + ':' + x.qty).join(',') === failSig && Date.now() - new Date(e.t.replace(' ', 'T')).getTime() < 3 * 60 * 1000)) { setDupOk(true); return; }
-      update((d) => { jobFail(d, d.jobs.find((y) => y.id === id), failList); });
+      const qk = uuid(); update((d) => { const x = d.jobs.find((y) => y.id === id); jobFail(d, x, failList); qJobEntry(qk, x, x.entries[x.entries.length - 1]); });
       setAdd(null); setFailForm({}); setDupOk(false); return;
     }
     if (!n) { say('কয়টি লিখুন'); return; }
@@ -1808,20 +1826,20 @@ function JobPage({ id }) {
     if (add === 'made' && n > room) { say('হাতে যন্ত্রাংশ আছে ' + bn(room) + 'টির — আগে “+ যন্ত্রাংশ” নিন'); return; }
     if (add === 'take' && !part) { say('কোন যন্ত্রাংশ বাছুন'); return; }
     if (add === 'take' && n > pById(db, part).stock) { say('স্টকে এত নেই'); return; }
-    update((d) => { const x = d.jobs.find((y) => y.id === id); if (add === 'made') jobMade(d, x, n); if (add === 'take') jobTake(d, x, part, n); });
+    const qk = uuid(); update((d) => { const x = d.jobs.find((y) => y.id === id); if (add === 'made') jobMade(d, x, n); if (add === 'take') jobTake(d, x, part, n); qJobEntry(qk, x, x.entries[x.entries.length - 1]); });
     setAdd(null); setN(1); setPart(null); setDupOk(false);
   };
   const doReturn = () => {
     const rows = Object.entries(retForm).filter(([, q]) => q > 0); if (!rows.length) { say('কয়টি ফেরত দিলেন লিখুন'); return; }
-    update((d) => { const x = d.jobs.find((y) => y.id === id); rows.forEach(([pid, q]) => jobReturn(d, x, pid, q)); });
+    const qk = uuid(); update((d) => { const x = d.jobs.find((y) => y.id === id); rows.forEach(([pid, q], i) => { jobReturn(d, x, pid, q); qJobEntry(qk + i, x, x.entries[x.entries.length - 1]); }); });
     setRetForm(null); say('ফেরত লেখা হলো — মালিক হাতে পেয়ে টিক দেবেন');
   };
-  const submit = () => { update((d) => { jobSubmit(d, d.jobs.find((y) => y.id === id)); }); setConfirm(false); hubTab = 'running'; say('জমা দেওয়া হলো — মালিক দেখবেন'); back(); };
+  const submit = () => online(() => jobPost(id, 'submit', {}), () => { update((d) => { jobSubmit(d, d.jobs.find((y) => y.id === id)); }); setConfirm(false); hubTab = 'running'; say('জমা দেওয়া হলো — মালিক দেখবেন'); back(); });
   const finishMiss = decide === 'finish' ? jobMissing(db, j) : [];
-  const doDecide = () => {
+  const doDecide = () => online(() => jobPost(id, decide === 'partial' ? 'partial' : 'finish', note.trim() ? { note: note.trim() } : {}), () => {
     update((d) => { const x = d.jobs.find((y) => y.id === id); if (decide === 'partial') jobPartial(d, x, note.trim()); else jobFinish(d, x); });
     say(decide === 'partial' ? 'স্টকে উঠলো — কাজ আবার চলছে' : 'কাজ শেষ — স্টকে উঠলো'); setDecide(null); setNote('');
-  };
+  });
   const costFor = (kind) => (kind === 'finish' ? realEnd : real);
   const warnFor = (c) => (c != null && (c >= p.min ? 'কমপক্ষে দাম ' + tk(p.min) : c >= p.ws ? 'পাইকারি ' + tk(p.ws) : null));
   const warn = warnFor(real);
@@ -1874,7 +1892,7 @@ function JobPage({ id }) {
         {owner && j.status === 'review' && <>
           <div className="sec">খরচ</div>
           <div className="card list">
-            <div className="row" style={{ padding: '10px 14px' }}><span>মজুরি (প্রতিটি)<br /><span className="tiny muted">ঐচ্ছিক — মালিক চাইলে দেবেন</span></span><span style={{ width: 110 }}><AmountField compact value={j.labour || 0} title="মজুরি (প্রতিটি)" onChange={(v) => update((d) => { const x = d.jobs.find((y) => y.id === id); if ((x.labour || 0) !== v) x.entries.push({ t: stamp(), by: user, kind: 'start', qty: 0, text: 'মজুরি ' + tk(x.labour || 0) + ' › ' + tk(v) }); x.labour = v; x.unitCost = r2(x.bomCost + v); })} /></span></div>
+            <div className="row" style={{ padding: '10px 14px' }}><span>মজুরি (প্রতিটি)<br /><span className="tiny muted">ঐচ্ছিক — মালিক চাইলে দেবেন</span></span><span style={{ width: 110 }}><AmountField compact value={j.labour || 0} title="মজুরি (প্রতিটি)" onChange={(v) => online(() => jobPost(id, 'labour', { labour_per_unit: v }), () => update((d) => { const x = d.jobs.find((y) => y.id === id); if ((x.labour || 0) !== v) x.entries.push({ t: stamp(), by: user, kind: 'start', qty: 0, text: 'মজুরি ' + tk(x.labour || 0) + ' › ' + tk(v) }); x.labour = v; x.unitCost = r2(x.bomCost + v); }))} /></span></div>
             <div className="row" style={{ padding: '10px 14px' }}><span>স্টকের খরচ<br /><span className="tiny muted">যন্ত্রাংশ {tk(j.bomCost)}{j.labour ? ' + মজুরি ' + tk(j.labour) : ''}</span></span><b>{tk(j.unitCost)}/টি</b></div>
             <div className="row" style={{ padding: '10px 14px' }}><span>আসল খরচ (এখন)<br /><span className="tiny muted">নষ্টসহ · শুধু দেখার জন্য</span></span><b style={{ color: 'var(--warn-t)' }}>{real != null ? tk(real) : '—'}/টি</b></div>
             {realEnd != null && realEnd !== real && <div className="row" style={{ padding: '10px 14px', background: 'var(--out-soft)' }}><span className="out">শেষ করলে<br /><span className="tiny">টিক বাকি / হাতে: {splitNow.other.map((x) => pById(db, x.pid).name + ' ' + bn(x.qty)).join(', ')}</span></span><b className="out">{tk(realEnd)}/টি</b></div>}
@@ -1961,7 +1979,7 @@ function JobPage({ id }) {
           {warnFor(costFor(decide)) ? <>
             <div className="warn" style={{ display: 'block' }}><b>আসল খরচ {tk(costFor(decide))}</b> — {warnFor(costFor(decide))} এর সমান বা বেশি। চাইলে এখনই দাম বদলান।</div>
             <div className="grid2"><AmountField places={4} label="পাইকারি দাম" value={newWs ?? p.ws} onChange={setNewWs} /><AmountField places={4} label="কমপক্ষে খুচরা" value={newMin ?? p.min} onChange={setNewMin} /></div>
-            <button className="btn btn-pri btn-full" onClick={() => { const ws = newWs ?? p.ws; const mn = newMin ?? p.min; update((d) => { const x = pById(d, p.id);
+            <button className="btn btn-pri btn-full" onClick={() => { const ws = newWs ?? p.ws; const mn = newMin ?? p.min; qPrice(p, ws, mn); update((d) => { const x = pById(d, p.id);
               if (x.ws !== ws) { d.priceLog.push({ date: today(), pid: p.id, field: 'ws', from: x.ws, to: ws, by: user, logged: true }); logTo(x, 'পাইকারি দাম ' + tk(x.ws) + ' › ' + tk(ws) + ' (কাজ #' + dn(j.no) + ')'); }
               if (x.min !== mn) { d.priceLog.push({ date: today(), pid: p.id, field: 'min', from: x.min, to: mn, by: user, logged: true }); logTo(x, 'কমপক্ষে দাম ' + tk(x.min) + ' › ' + tk(mn) + ' (কাজ #' + dn(j.no) + ')'); }
               x.ws = ws; x.min = mn; }); setNewWs(null); setNewMin(null); doDecide(); }}>নতুন দামসহ স্টকে তুলুন</button>
@@ -1975,7 +1993,7 @@ function JobPage({ id }) {
           <div className="small muted">{tickAsk.ok ? (tickAsk.kind === 'return' ? 'যন্ত্রাংশ স্টক থেকে বেরিয়ে আবার “দেখা বাকি” হবে।' : 'নষ্ট মাল থেকে বেরিয়ে আবার “দেখা বাকি” হবে।') : (tickAsk.kind === 'return' ? 'যন্ত্রাংশ স্টকে যাবে।' : 'যন্ত্রাংশ “নষ্ট মালে” যাবে।')}</div>
           <div className="grid2">
             <button className="btn btn-sec" style={{ fontSize: 15 }} onClick={() => setTickAsk(null)}>না</button>
-            <button className={'btn ' + (tickAsk.ok ? 'btn-danger' : 'btn-pri')} onClick={() => { const c = tickAsk; update((d) => { const x = d.jobs.find((y) => y.id === id); if (c.ok) jobUntick(d, x, c.id); else jobTick(d, x, c.id); }); setTickAsk(null); say(c.ok ? 'টিক ফিরিয়ে নেওয়া হলো' : 'পেয়েছি — লেখা হলো'); }}>{tickAsk.ok ? 'হ্যাঁ, ফিরিয়ে নিন' : 'হ্যাঁ, পেয়েছি'}</button>
+            <button className={'btn ' + (tickAsk.ok ? 'btn-danger' : 'btn-pri')} onClick={() => { const c = tickAsk; online(async (fresh) => jobPost(id, 'checks/' + (await checkIdOf(db, fresh, j, c)) + '/' + (c.ok ? 'untick' : 'tick'), {}), () => { update((d) => { const x = d.jobs.find((y) => y.id === id); if (c.ok) jobUntick(d, x, c.id); else jobTick(d, x, c.id); }); setTickAsk(null); say(c.ok ? 'টিক ফিরিয়ে নেওয়া হলো' : 'পেয়েছি — লেখা হলো'); }); }}>{tickAsk.ok ? 'হ্যাঁ, ফিরিয়ে নিন' : 'হ্যাঁ, পেয়েছি'}</button>
           </div>
         </div>
       </Sheet>}
@@ -1983,21 +2001,21 @@ function JobPage({ id }) {
         <div className="stack">
           <div className="small">{pById(db, j.lost[found].pid).name} — {j.lost[found].kind === 'fail' ? 'নষ্ট মালে যাবে' : 'স্টকে ফিরবে'}, মাল তৈরির খরচ কমবে।</div>
           <div className="row"><span className="b">কয়টি পেলেন?</span><Stepper value={foundQty} onChange={setFoundQty} min={1} max={j.lost[found].qty - (j.lost[found].found || 0)} /></div>
-          <button className="btn btn-pri btn-full" onClick={() => { update((d) => { jobFoundLater(d, d.jobs.find((y) => y.id === id), found, foundQty); }); setFound(null); say('পেয়েছি — খরচ কমলো'); }}>রাখুন</button>
+          <button className="btn btn-pri btn-full" onClick={() => { const row = j.lost[found]; online(() => jobPost(id, 'found', { id: uuid(), part_id: row.pid, broken: row.kind === 'fail', qty: foundQty }), () => { update((d) => { jobFoundLater(d, d.jobs.find((y) => y.id === id), found, foundQty); }); setFound(null); say('পেয়েছি — খরচ কমলো'); }); }}>রাখুন</button>
         </div>
       </Sheet>}
       {undo && <Sheet title="এই লেখা মুছবেন?" onClose={() => setUndo(null)}>
         <div className="stack">
           <div className="card cardpad small">{undo.text || (JOB_ROW[undo.kind] || JOB_ROW.start)[2] + ' ' + bn(undo.qty) + (undo.pid ? ' · ' + pById(db, undo.pid).name : '')} · {undo.by} {bn(undo.t.slice(11))}</div>
           <div className="tiny muted">{undo.kind === 'take' ? 'নেওয়া যন্ত্রাংশ স্টকে ফিরবে।' : 'হিসাব থেকে বাদ যাবে।'} লেখাটি কেটে দেওয়া অবস্থায় থাকবে, কে মুছলো তা দেখা যাবে।</div>
-          <button className="btn btn-danger btn-full" onClick={() => { update((d) => { jobUndo(d, d.jobs.find((y) => y.id === id), undo.id); }); setUndo(null); say('মুছে দেওয়া হলো'); }}>হ্যাঁ, মুছুন</button>
+          <button className="btn btn-danger btn-full" onClick={() => { if (SERVER) enqueue({ path: '/jobs/' + id + '/entries/' + undo.id + '/remove', uses: [id, undo.id], label: 'কাজ ' + dn(j.no) + ' · লেখা মুছলাম', body: { reason: 'ভুল লেখা', business_date: today() } }); update((d) => { jobUndo(d, d.jobs.find((y) => y.id === id), undo.id); }); setUndo(null); say('মুছে দেওয়া হলো'); }}>হ্যাঁ, মুছুন</button>
         </div>
       </Sheet>}
       {priceFor && <PriceFix p={p} onClose={() => setPriceFor(false)} />}
       {reassign && <Sheet title="এই কাজ কাকে দেবেন?" onClose={() => setReassign(false)}>
         <div className="stack">
           <div className="small muted">হাতে থাকা যন্ত্রাংশ আর বাকি কাজ নতুন জনের কাছে যাবে। আগের লেখা সব থাকবে।</div>
-          <div className="card list">{makersOf(db).filter((u) => u.id !== j.byId).map((u) => <button key={u.id} className="li" onClick={() => { update((d) => { const x = d.jobs.find((y) => y.id === id); x.entries.push({ t: stamp(), by: user, kind: 'start', qty: 0, text: 'কাজ দিলেন ' + x.by + ' → ' + u.name }); x.byId = u.id; x.by = u.name; }); setReassign(false); say(u.name + 'কে দেওয়া হলো'); }}><span className="ava">{u.name.slice(0, 2)}</span><span className="b">{u.name}{u.role === 'owner' ? ' (আমি)' : ''}</span></button>)}</div>
+          <div className="card list">{makersOf(db).filter((u) => u.id !== j.byId).map((u) => <button key={u.id} className="li" onClick={() => online(() => jobPost(id, 'reassign', { maker_staff_id: u.id }), () => { update((d) => { const x = d.jobs.find((y) => y.id === id); x.entries.push({ t: stamp(), by: user, kind: 'start', qty: 0, text: 'কাজ দিলেন ' + x.by + ' → ' + u.name }); x.byId = u.id; x.by = u.name; }); setReassign(false); say(u.name + 'কে দেওয়া হলো'); })}><span className="ava">{u.name.slice(0, 2)}</span><span className="b">{u.name}{u.role === 'owner' ? ' (আমি)' : ''}</span></button>)}</div>
         </div>
       </Sheet>}
     </>
