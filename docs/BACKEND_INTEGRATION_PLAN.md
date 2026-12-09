@@ -91,5 +91,5 @@ Backend needs found on the way go to backend `docs/planning/FRONTEND-NEEDS.md` (
 - Sync icon with the waiting count (rule 73). Logout warning for unsynced work (auth.md rule 28). Ask the browser for persistent storage.
 
 ## Step 3 — the rest
-- C6 date mismatch flag in "দেখে নিন".
-- C7 photo upload.
+- ~~C6 date mismatch flag in "দেখে নিন".~~ Not needed (owner, 2026-12-09): backend global rule 34 keeps it as a support-only note, not shown to the owner.
+- C7 photo: product photo only (`photo_base64`, ≤ 200 KB; read with `GET /products/:id/photo`). Customer and delivery photos stay on the phone (owner decision). UI not approved yet.

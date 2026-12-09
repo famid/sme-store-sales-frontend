@@ -34,6 +34,6 @@ the data layer (`repo`) maps to the backend shape during API integration.
 | C3 | Device code from the server (A, B, …) | Replaces the demo's fixed `A`; counters continue from the server. |
 | C4 | Sync between phones, sync status, unsynced-work warning before logout | Basic sync rules in backend 00-rules section I; deeper sync is an open question. |
 | C5 | "দোকান সাময়িক বন্ধ" read-only banner | Suspended shop. |
-| C6 | Date mismatch flag in "দেখে নিন" | business_date vs received_at > 1 day. |
-| C7 | Photo upload (store URL) | Provider not chosen yet. |
+| C6 | ~~Date mismatch flag in "দেখে নিন"~~ | Not needed: backend rule 34 keeps it support-only. |
+| C7 | Product photo only (`photo_base64`) | Customer / delivery photos stay on the phone. UI not approved yet. |
 | C8 | Platform admin screens | Separate app or area; not in the shop app. |
