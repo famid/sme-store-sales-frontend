@@ -108,7 +108,7 @@ export function toDb(m, info, prevDb) {
       id: p.id, name: p.name, catId: p.category_id || null, type: p.type,
       cost: c ? num(c.wac) : 0, lastCost: c ? num(c.last_cost) : 0, ws: num(p.ws_price), min: num(p.min_price),
       stock: 0, lowAt: p.low_at ?? 0, warranty: p.warranty_n ? { n: p.warranty_n, u: p.warranty_unit || 'm' } : null,
-      icon: 'box', damaged: 0, repaired: 0, serial: !!p.serial_required, tags: [],
+      icon: 'box', damaged: 0, repaired: 0, serial: !!p.serial_required, tags: p.tags || [],
       bom: (recipe[p.id] || []).map((r) => ({ pid: r.part_id, qty: num(r.qty) })),
       hasVar: variants.length > 1 || variants.some((v) => v.name), variants,
       batches: (fifo[p.id] || []).filter((b) => num(b.qty_left) > 0).map((b) => ({ qty: num(b.qty_left), cost: num(b.unit_cost) })),

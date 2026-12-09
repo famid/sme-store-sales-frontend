@@ -103,7 +103,7 @@ export function CategoryForm({ init, topOnly, onClose, onSave }) {
         <label className="lbl">নাম<input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="টাইপ-সি চার্জার" /></label>
         {!topOnly && <button className="card li" onClick={() => setPp(true)}><Circle n="box" size={36} /><span style={{ flex: 1 }}><span className="b" style={{ display: 'block' }}>{parent ? kById(db, parent).name : 'উপরের ক্যাটাগরি নেই'}</span><span className="tiny muted">ঐচ্ছিক — যেমন “চার্জার” এর ভেতরে</span></span><Ic n="next" s={18} /></button>}
         {parent && <button className="mini" onClick={() => setParent(null)}>উপরের ক্যাটাগরি সরান</button>}
-        <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } onSave({ id: init ? init.id : 'k' + uid(), name: name.trim(), parentId: parent || null }); }}>রাখুন</button>
+        <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } onSave({ id: init ? init.id : uid('k'), name: name.trim(), parentId: parent || null }); }}>রাখুন</button>
       </div>
     </Sheet>
   );

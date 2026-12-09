@@ -70,7 +70,7 @@ Check the backend first for every group; ask the owner only about real mismatche
 |---|---|---|
 | 2a | Queue engine (kv `dokan-pos-queue`), upload loop, sync icon, "আটকে আছে" list, logout warning, online-only guard; then sales (checkout) | Done |
 | 2b | Khata collections, expenses, cash closing + fixes | Done |
-| 2c | Products, customers, suppliers (new + edits, changed fields only) | To do |
+| 2c | Products, customers, suppliers (new + edits, changed fields only) | Done |
 | 2d | Orders, deliveries, pickups (+ online-only: trip make/close) | To do |
 | 2e | GRN, price changes, supplier payments, returns, damaged stock (+ online-only: repair finish) | To do |
 | 2f | Production entries (+ online-only: owner job steps) | To do |

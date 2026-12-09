@@ -24,11 +24,14 @@ export async function loadQueue() {
  * `label` = what the "আটকে আছে" list shows (e.g. "মেমো B-১০০৫ · ৳১,০০০").
  * `localId` = when the server gives the record its own id (e.g. a closing): the answer's id is kept for this phone id,
  * and later paths that contain the phone id get the server id. `idAt` = where that id is in the answer (default 'id').
+ * `key` = called inside update(): a second call with the same key replaces the first (never two items for one save).
  */
-export function enqueue({ method = 'POST', path, body, makes = [], uses = [], label = '', localId = null, idAt = 'id' }) {
+export function enqueue({ method = 'POST', path, body, makes = [], uses = [], label = '', localId = null, idAt = 'id', key = null }) {
   const info = loginInfo.get() || {};
-  st.items.push({ id: uuid(), method, path, body, makes, uses: uses.filter(Boolean), label, localId, idAt,
-    by: info.staff && info.staff.id, shopId: info.shop && info.shop.id, madeAt: new Date().toISOString() });
+  const item = { id: uuid(), key, method, path, body, makes, uses: uses.filter(Boolean), label, localId, idAt,
+    by: info.staff && info.staff.id, shopId: info.shop && info.shop.id, madeAt: new Date().toISOString() };
+  const i = key ? st.items.findIndex((x) => x.key === key) : -1;
+  if (i >= 0) st.items[i] = { ...item, id: st.items[i].id }; else st.items.push(item);
   save(); emit();
 }
 

@@ -15,7 +15,7 @@ export function uuid() {
 }
 // Server mode (VITE_API_URL set): new records get UUIDs the server accepts; demo keeps short ids.
 const serverIds = () => { try { return !!String((import.meta.env || {}).VITE_API_URL || '').trim(); } catch (e) { return false; } };
-export const uid = () => (serverIds() ? uuid() : Math.random().toString(36).slice(2, 9));
+export const uid = (p = '') => (serverIds() ? uuid() : p + Math.random().toString(36).slice(2, 9));
 export const clone = (o) => (typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o)));
 export const r4 = (n) => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
 export const r2 = (n) => Math.round(n * 100) / 100;
@@ -183,7 +183,7 @@ export function ean13(base12) {
 // In-shop barcodes use the "2" prefix range, so they never clash with brand barcodes.
 export function nextBarcode(d) { d.settings.bcNo += 1; return ean13('2' + String(deviceNum(deviceCode(d)) % 100).padStart(2, '0') + String(d.settings.bcNo).padStart(9, '0')); }
 export function newVariant(d, name = '') {
-  return { id: 'v' + uid(), name, sku: nextSku(d), barcode: d.settings.barcode.on ? nextBarcode(d) : '', stock: 0 };
+  return { id: uid('v'), name, sku: nextSku(d), barcode: d.settings.barcode.on ? nextBarcode(d) : '', stock: 0 };
 }
 export function ensureBarcodes(d) {
   d.products.forEach((p) => p.variants.forEach((v) => { if (!v.barcode) v.barcode = nextBarcode(d); }));
@@ -257,7 +257,7 @@ export function jobStart(d, { pid, target, labour, start, byId, by }, date) {
   const p = d.products.find((x) => x.id === pid);
   const bomCost = r2(p.bom.reduce((a, b) => a + d.products.find((x) => x.id === b.pid).cost * b.qty, 0));
   d.settings.jobNo = (d.settings.jobNo || 0) + 1;
-  const job = { id: 'j' + uid(), no: d.settings.jobNo, pid, target, labour: labour || 0, start, byId, by, status: 'running', bomCost, unitCost: r2(bomCost + (labour || 0)), issued: {}, returned: {}, failedParts: {}, made: 0, failed: 0, submitted: 0, failedSub: 0, approved: 0, subs: [], entries: [] };
+  const job = { id: uid('j'), no: d.settings.jobNo, pid, target, labour: labour || 0, start, byId, by, status: 'running', bomCost, unitCost: r2(bomCost + (labour || 0)), issued: {}, returned: {}, failedParts: {}, made: 0, failed: 0, submitted: 0, failedSub: 0, approved: 0, subs: [], entries: [] };
   d.jobs = d.jobs || []; d.jobs.push(job);
   p.bom.forEach((b) => jobTake(d, job, b.pid, b.qty * target, date, true));
   job.entries.push({ t: date ? date + ' 09:00' : stamp(), by, kind: 'start', qty: target, text: 'কাজ শুরু · লক্ষ্য ' + bnd(target) });
@@ -267,23 +267,23 @@ export function jobTake(d, job, partId, qty, date, silent) {
   stockOut(d, partId, null, qty, 'issue', 'কাজ ' + docNo(d, job.no), date);
   mv(d, partId, 'issue', qty, 'maker', 'কাজ ' + docNo(d, job.no) + ' · ' + job.by, 0, date);
   job.issued[partId] = (job.issued[partId] || 0) + qty;
-  if (!silent) job.entries.push({ id: 'e' + uid(), t: date ? date + ' 12:00' : stamp(), by: ACTOR || job.by, kind: 'take', qty, pid: partId });
+  if (!silent) job.entries.push({ id: uid('e'), t: date ? date + ' 12:00' : stamp(), by: ACTOR || job.by, kind: 'take', qty, pid: partId });
 }
 // Staff hand parts back / write failures; nothing moves in stock until the owner ticks "পেয়েছি".
 export function jobReturn(d, job, partId, qty, date) {
-  const id = 'r' + uid(); const t = date ? date + ' 18:00' : stamp();
+  const id = uid('r'); const t = date ? date + ' 18:00' : stamp();
   job.returned[partId] = (job.returned[partId] || 0) + qty;
   (job.checks = job.checks || []).push({ id, kind: 'return', pid: partId, qty, t, by: ACTOR || job.by, ok: false });
-  job.entries.push({ id: 'e' + uid(), t, by: ACTOR || job.by, kind: 'return', qty, pid: partId, ref: id });
+  job.entries.push({ id: uid('e'), t, by: ACTOR || job.by, kind: 'return', qty, pid: partId, ref: id });
 }
-export function jobMade(d, job, qty, date) { job.made += qty; job.entries.push({ id: 'e' + uid(), t: date ? date + ' 17:00' : stamp(), by: ACTOR || job.by, kind: 'made', qty }); }
+export function jobMade(d, job, qty, date) { job.made += qty; job.entries.push({ id: uid('e'), t: date ? date + ' 17:00' : stamp(), by: ACTOR || job.by, kind: 'made', qty }); }
 // Failure is recorded per part: only the parts that really broke; the rest stay in hand.
 export function jobFail(d, job, parts, date) {
-  const id = 'f' + uid(); const t = date ? date + ' 15:00' : stamp();
+  const id = uid('f'); const t = date ? date + ' 15:00' : stamp();
   const list = parts.filter((x) => x.qty > 0); const qty = list.reduce((a, x) => a + x.qty, 0);
   job.failedParts = job.failedParts || {}; list.forEach((x) => { job.failedParts[x.pid] = (job.failedParts[x.pid] || 0) + x.qty; });
   (job.checks = job.checks || []).push({ id, kind: 'fail', parts: list, qty, t, by: ACTOR || job.by, ok: false });
-  job.entries.push({ id: 'e' + uid(), t, by: ACTOR || job.by, kind: 'fail', qty, parts: list, ref: id });
+  job.entries.push({ id: uid('e'), t, by: ACTOR || job.by, kind: 'fail', qty, parts: list, ref: id });
 }
 // Owner ticks: returned parts go back to stock, failed units' parts go to নষ্ট মাল.
 export function jobTick(d, job, checkId, date) {

@@ -1,7 +1,7 @@
 import React from 'react';
 import { IMPORTS, downloadTemplate, readFile, checkRows, downloadSkipped } from './importer.js';
 import {
-  repo, clone, uid, today, deviceCode, r2, addPeriod, setDataDigits, EXP_CATS, PERMS, ALL_PERMS, can as canDo, roleOf, session, setActor, logTo, stamp, mv, stockIn, stockOut, vOf, newVariant, nextBarcode, ensureBarcodes,
+  repo, clone, uid, uuid, today, deviceCode, r2, addPeriod, setDataDigits, EXP_CATS, PERMS, ALL_PERMS, can as canDo, roleOf, session, setActor, logTo, stamp, mv, stockIn, stockOut, vOf, newVariant, nextBarcode, ensureBarcodes,
   pById, cById, sById, kById, saleByNo, live, grnByNo, roundTotal, dayISO, lineName, waOf, catPath, catTop, inCat, matchProduct, byBarcode,
   customerDue, unverifiedOnline, rejectOnline, overLimitSales, staffExpenses, heldCash, staffCashOuts, ledger, supplierDue, can as canFor, jobUntick, jobHeld, jobMissing, jobMissingSplit, jobRealWith, jobRealIfFinish, jobFoundLater, failedValue, failedCount, jobTick, jobPendingChecks, jobCanUndo, jobUndo, jobPartial, jobFinish, jobStart, jobTake, jobReturn, jobMade, jobFail, jobSubmit, PAY_TYPES, accOf, accName, withCharge, salePays, isCash, DSTAT, isDel, notYet, reserveOut, transitMove, effTotal, coming, supplierLedger, grnTotal, flags, unmatched, soldQty, replacedQty, productMoves, dayCash, periodReport,
 } from './data.js';
@@ -737,7 +737,7 @@ function QuickSale({ onClose }) {
   const [name, setName] = useState(''); const [price, setPrice] = useState(0); const [qty, setQty] = useState(1);
   const add = () => {
     if (!name.trim() || !price) { say('নাম আর দাম দুটোই দিন'); return; }
-    setCart((c) => ({ ...c, items: [...c.items, { key: 'q' + uid(), pid: null, vid: null, variant: null, name: name.trim(), qty, price, touched: true, quick: true, max: 999 }] }));
+    setCart((c) => ({ ...c, items: [...c.items, { key: uid('q'), pid: null, vid: null, variant: null, name: name.trim(), qty, price, touched: true, quick: true, max: 999 }] }));
     say('যোগ হলো — দিন শেষে স্টকে মিলিয়ে নেবেন'); onClose();
   };
   return (
@@ -1042,7 +1042,7 @@ function Bill({ no }) {
   const canCancel = can('cancel') && s.kind === 'sale' && !s.cancelled && !db.returns.some((r) => r.saleNo === s.no) && !(isDel(s) && s.delivery.status === 'onway');
   const doCancel = () => {
     if (!why.trim()) { say('কেন বাতিল করছেন লিখুন'); return; }
-    setCart({ items: s.items.map((i) => ({ key: 'r' + uid(), pid: i.pid, vid: i.vid, variant: i.variant, name: i.name, qty: i.qty, price: i.price, touched: true, quick: !i.pid || (i.quick && !i.matched), max: 9999 })),
+    setCart({ items: s.items.map((i) => ({ key: uid('r'), pid: i.pid, vid: i.vid, variant: i.variant, name: i.name, qty: i.qty, price: i.price, touched: true, quick: !i.pid || (i.quick && !i.matched), max: 9999 })),
       customerId: s.customerId, orderId: null, note: '', changeText: '', reissueOf: no, reissueWhy: why.trim(), deliver: isDel(s) ? true : false,
       // same money as the old memo: cash part, online lines (with TrxID), and what was left as বাকি
       ...(() => { const ps = salePays(s).filter((x) => !(x.rejected && x.rejected.mode === 'revert')); const cash = r2(ps.filter(isCash).reduce((a, x) => a + x.amount, 0)); const onl = ps.filter((x) => !isCash(x)).map(({ by, at, ...x }) => x);
@@ -1307,6 +1307,7 @@ function ProductForm({ pid }) {
     if (f.type === 'assembled' && !f.bom.length) { say('কোন কোন যন্ত্রাংশ লাগে বাছুন'); return; }
     if (f.hasVar && rows.some((r) => !r.name.trim())) { say('প্রতিটি ধরনের নাম দিন (যেমন: কালো, নীল)'); return; }
     if (lossOk !== true && f.type !== 'part' && f.type !== 'assembled' && (f.ws < f.cost || f.min < f.cost)) { setAskLoss(true); return; }
+    const qk = uuid(); const nid = uid('p');
     update((d) => {
       const top = f.catId ? kById(d, catTop(d, f.catId)) : null;
       const base = { ...f, name: f.name.trim(), icon: (top && ICON_FOR_TOP[top.name]) || (ex ? ex.icon : 'box'), cost: f.type === 'assembled' && !ex ? bomCost : f.cost };
@@ -1324,15 +1325,19 @@ function ProductForm({ pid }) {
         if (ch.length) logTo(x, 'বদলালেন: ' + ch.join(', '));
         Object.assign(x, { name: base.name, catId: base.catId, type: base.type, ws: base.ws, min: base.min, lowAt: base.lowAt, warranty: base.warranty, serial: base.serial, bom: base.bom, tags: base.tags, hasVar: base.hasVar, icon: base.icon });
         if (x.type !== 'assembled') x.cost = base.cost;
-        rows.forEach((r) => { if (r.id) { vOf(x, r.id).name = r.name.trim(); } else { const v = newVariant(d, r.name.trim()); x.variants.push(v); if (r.open > 0) stockIn(d, x.id, v.id, r.open, x.cost, 'opening', ''); } });
+        const added = [];
+        rows.forEach((r) => { if (r.id) { vOf(x, r.id).name = r.name.trim(); } else { const v = newVariant(d, r.name.trim()); x.variants.push(v); added.push({ ...v, open: r.open }); if (r.open > 0) stockIn(d, x.id, v.id, r.open, x.cost, 'opening', ''); } });
         const keep = new Set(rows.filter((r) => r.id).map((r) => r.id));
         x.variants = x.variants.filter((v) => keep.has(v.id) || !ex.variants.some((o) => o.id === v.id) || v.stock > 0);
         if (!x.hasVar) { x.variants = x.variants.slice(0, 1); x.variants[0].name = ''; }
+        qProduct(qk, ex, x, added.filter((a) => x.variants.some((v) => v.id === a.id)));
       } else {
-        const id = 'p' + uid();
+        const id = nid;
         const p = { ...base, id, lastCost: base.cost, stock: 0, damaged: 0, repaired: 0, batches: [], variants: [], log: [] };
         d.products.push(p); logTo(p, 'নতুন মাল তৈরি হলো');
-        (f.hasVar ? rows : rows.slice(0, 1)).forEach((r) => { const v = newVariant(d, f.hasVar ? r.name.trim() : ''); p.variants.push(v); if (r.open > 0) stockIn(d, id, v.id, r.open, p.cost, 'opening', ''); });
+        const added = [];
+        (f.hasVar ? rows : rows.slice(0, 1)).forEach((r) => { const v = newVariant(d, f.hasVar ? r.name.trim() : ''); p.variants.push(v); added.push({ ...v, open: r.open }); if (r.open > 0) stockIn(d, id, v.id, r.open, p.cost, 'opening', ''); });
+        qProduct(qk, null, p, added);
       }
       if (f.catId) d.recentCats = [f.catId, ...(d.recentCats || []).filter((x) => x !== f.catId)].slice(0, 6);
     });
@@ -1432,7 +1437,7 @@ function SupplierPicker({ onPick, onClose }) {
   const list = db.suppliers.filter((s) => !q || s.name.includes(q.trim()) || s.phone.includes(q.trim()));
   const [shown, sentinel, more] = usePaged('sp:' + q, list.length);
   const Row = ({ s }) => <button className="li" onClick={() => onPick(s)}><span className="ava">{s.name.slice(0, 2)}</span><span style={{ flex: 1 }}><span className="b" style={{ display: 'block' }}>{s.name}</span><span className="tiny muted">{bn(s.phone)}</span></span><span className="small out">{supplierDue(db, s.id) ? tk(supplierDue(db, s.id)) : ''}</span></button>;
-  if (add) return <SupplierForm onClose={() => setAdd(false)} onSave={(f) => { const id = 's' + uid(); update((d) => { const x = { id, ...f, log: [] }; logTo(x, 'নতুন সাপ্লায়ার যোগ হলো'); d.suppliers.push(x); }); say(f.name + ' যোগ হলো'); onPick({ id, ...f }); }} />;
+  if (add) return <SupplierForm onClose={() => setAdd(false)} onSave={(f) => { const id = uid('s'); update((d) => { const x = { id, ...f, log: [] }; logTo(x, 'নতুন সাপ্লায়ার যোগ হলো'); d.suppliers.push(x); qSupplier(id, null, x); }); say(f.name + ' যোগ হলো'); onPick({ id, ...f }); }} />;
   return (
     <Sheet title="সাপ্লায়ার বাছুন" onClose={onClose}>
       <div className="stack">
@@ -1473,7 +1478,7 @@ function Suppliers({ filter: initF }) {
         </div>
         <PageFoot shown={shown} total={rows.length} sentinel={sentinel} more={more} />
       </div>
-      {add && <SupplierForm onClose={() => setAdd(false)} onSave={(v) => { update((d) => { const x = { id: 's' + uid(), ...v, log: [] }; logTo(x, 'নতুন সাপ্লায়ার যোগ হলো'); d.suppliers.push(x); }); say(v.name + ' যোগ হলো'); setAdd(false); }} />}
+      {add && <SupplierForm onClose={() => setAdd(false)} onSave={(v) => { const id = uid('s'); update((d) => { const x = { id, ...v, log: [] }; logTo(x, 'নতুন সাপ্লায়ার যোগ হলো'); d.suppliers.push(x); qSupplier(id, null, x); }); say(v.name + ' যোগ হলো'); setAdd(false); }} />}
     </>
   );
 }
@@ -1519,7 +1524,7 @@ function SupplierDetail({ sid }) {
         <History src={{ k: 'supplier', id: sid }} title="সাপ্লায়ারের তথ্যে কে কী করলো" />
       </div>
       {pay && <Keypad title={s.name + ' কে দিলাম'} hint={'পাওনা ' + tk(due)} value={0} onClose={() => setPay(false)} onDone={(n) => { if (n > 0) { update((d) => d.supplierPayments.push({ id: uid(), date: today(), supplierId: sid, amount: n, by: user, byId: me.id, at: stamp() })); say(tk(n) + ' দেওয়া লেখা হলো'); } setPay(false); }} />}
-      {edit && <SupplierForm init={{ name: s.name, phone: s.phone }} onClose={() => setEdit(false)} onSave={(v) => { update((d) => { const x = sById(d, sid); const ch = []; if (x.name !== v.name) ch.push('নাম'); if (x.phone !== v.phone) ch.push('মোবাইল'); x.name = v.name; x.phone = v.phone; if (ch.length) logTo(x, 'বদলালেন: ' + ch.join(', ')); }); say('বদলানো হলো'); setEdit(false); }} />}
+      {edit && <SupplierForm init={{ name: s.name, phone: s.phone }} onClose={() => setEdit(false)} onSave={(v) => { const qk = uuid(); update((d) => { const x = sById(d, sid); const old = clone(x); const ch = []; if (x.name !== v.name) ch.push('নাম'); if (x.phone !== v.phone) ch.push('মোবাইল'); x.name = v.name; x.phone = v.phone; if (ch.length) logTo(x, 'বদলালেন: ' + ch.join(', ')); qSupplier(qk, old, x); }); say('বদলানো হলো'); setEdit(false); }} />}
     </>
   );
 }
@@ -2123,7 +2128,7 @@ function LineChips({ value, onChange, all = true, canAdd }) {
       </div>
       {add && <Sheet title="নতুন লাইন" onClose={() => setAdd(false)}>
         <div className="stack"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="চরফ্যাশন লাইন" aria-label="লাইনের নাম" />
-          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } const id = 'l' + uid(); update((d) => { const l = { id, name: name.trim(), log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); onChange(id); setName(''); setAdd(false); }}>রাখুন</button></div>
+          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } const id = uid('l'); update((d) => { const l = { id, name: name.trim(), log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); onChange(id); setName(''); setAdd(false); }}>রাখুন</button></div>
       </Sheet>}
     </>
   );
@@ -2179,7 +2184,7 @@ function BuyerPicker({ onPick, onClose, walkIn, kinds = ['b2b', 'b2c'] }) {
       {customerDue(db, c.id) > 0 && <span className="small out">{tk(customerDue(db, c.id))}</span>}
     </button>
   );
-  if (add) return <CustomerForm quick onClose={() => setAdd(false)} onSave={(v) => { const c = { ...v, id: 'c' + uid(), openingDue: 0, log: [] }; update((d) => { const x = { ...c, log: [] }; logTo(x, 'নতুন দোকান যোগ হলো'); d.customers.push(x); }); say(c.name + ' যোগ হলো'); pick(c); }} />;
+  if (add) return <CustomerForm quick onClose={() => setAdd(false)} onSave={(v) => { const c = { ...v, id: uid('c'), openingDue: 0, log: [] }; update((d) => { const x = { ...c, log: [] }; logTo(x, 'নতুন দোকান যোগ হলো'); d.customers.push(x); qCustomer(c.id, null, x); }); say(c.name + ' যোগ হলো'); pick(c); }} />;
   return (
     <Sheet title="দোকান বাছুন" onClose={onClose}>
       <div className="stack" style={{ gap: 10 }}>
@@ -2234,7 +2239,7 @@ function Khata() {
         {tab === 'b2b' && <LineChips value={line} onChange={setLine} />}
         <BuyerRows list={list} pkey={'kh:' + tab + line + q} />
       </div>
-      {add && <CustomerForm kind={tab} onClose={() => setAdd(false)} onSave={(c) => { update((d) => { const x = { ...c, id: 'c' + uid(), openingDue: 0, log: [] }; logTo(x, 'নতুন কাস্টমার যোগ হলো'); d.customers.push(x); }); say(c.name + ' খাতায় উঠলো'); setAdd(false); }} />}
+      {add && <CustomerForm kind={tab} onClose={() => setAdd(false)} onSave={(c) => { const id = uid('c'); update((d) => { const x = { ...c, id, openingDue: 0, log: [] }; logTo(x, 'নতুন কাস্টমার যোগ হলো'); d.customers.push(x); qCustomer(id, null, x); }); say(c.name + ' খাতায় উঠলো'); setAdd(false); }} />}
     </>
   );
 }
@@ -2276,8 +2281,8 @@ function Customer({ cid }) {
         <button className="btn btn-sec" style={{ flex: 1, fontSize: 16 }} disabled={!waOf(c)} onClick={remind}><Ic n="wa" />তাগাদা</button>
       </div>
       {pay && <PaySheet title={c.name + ' — কীভাবে দিলো?'} askWhere={owner ? null : can('sell') ? 'drawer' : 'me'} left={Math.max(0, due)} onClose={() => setPay(false)} onDone={(x) => { const pid = uid(); update((d) => d.payments.push({ id: pid, date: today(), customerId: cid, amount: x.amount, acc: x.acc, trx: x.trx, sent: x.sent, verified: isCash(x), staff: user, at: stamp(), ...(isCash(x) && x.where === 'me' ? { held: { byId: me.id, by: user } } : {}) })); qCollection(db, cid, x, pid); say(tk(x.amount) + ' জমা হলো' + (isCash(x) ? '' : ' — মালিক দেখে “পেয়েছি” দেবেন')); setPay(false); }} />}
-      {lim && <Keypad title="বাকির সীমা" hint="এর বেশি বাকি হলে সতর্ক করবে, আটকাবে না। ০ দিলে সীমা থাকবে না।" value={c.limit} onClose={() => setLim(false)} onDone={(n) => { update((d) => { const x = cById(d, cid); if (x.limit !== n) logTo(x, 'বাকির সীমা ' + tk(x.limit) + ' › ' + tk(n)); x.limit = n; }); setLim(false); }} />}
-      {edit && <CustomerForm init={c} onClose={() => setEdit(false)} onSave={(v) => { update((d) => { const x = cById(d, cid); const L = { name: 'নাম', phone: 'মোবাইল', wa: 'হোয়াটসঅ্যাপ', line: 'লাইন', address: 'ঠিকানা', photo: 'ছবি', kind: 'ধরন' }; const ch = Object.keys(L).filter((k) => (x[k] || '') !== (v[k] || '')).map((k) => L[k]); Object.assign(x, v); if (ch.length) logTo(x, 'বদলালেন: ' + ch.join(', ')); }); say('তথ্য রাখা হলো'); setEdit(false); }} />}
+      {lim && <Keypad title="বাকির সীমা" hint="এর বেশি বাকি হলে সতর্ক করবে, আটকাবে না। ০ দিলে সীমা থাকবে না।" value={c.limit} onClose={() => setLim(false)} onDone={(n) => { const qk = uuid(); update((d) => { const x = cById(d, cid); const old = clone(x); if (x.limit !== n) logTo(x, 'বাকির সীমা ' + tk(x.limit) + ' › ' + tk(n)); x.limit = n; qCustomer(qk, old, x); }); setLim(false); }} />}
+      {edit && <CustomerForm init={c} onClose={() => setEdit(false)} onSave={(v) => { const qk = uuid(); update((d) => { const x = cById(d, cid); const old = clone(x); const L = { name: 'নাম', phone: 'মোবাইল', wa: 'হোয়াটসঅ্যাপ', line: 'লাইন', address: 'ঠিকানা', photo: 'ছবি', kind: 'ধরন' }; const ch = Object.keys(L).filter((k) => (x[k] || '') !== (v[k] || '')).map((k) => L[k]); Object.assign(x, v); if (ch.length) logTo(x, 'বদলালেন: ' + ch.join(', ')); qCustomer(qk, old, x); }); say('তথ্য রাখা হলো'); setEdit(false); }} />}
     </>
   );
 }
@@ -2302,7 +2307,7 @@ function Lines() {
       </div>
       {add && <Sheet title="নতুন লাইন" onClose={() => setAdd(false)}>
         <div className="stack"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="চরফ্যাশন লাইন" aria-label="লাইনের নাম" />
-          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } update((d) => { const l = { id: 'l' + uid(), name: name.trim(), log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); setName(''); setAdd(false); }}>রাখুন</button></div>
+          <button className="btn btn-pri btn-full" onClick={() => { if (!name.trim()) { say('নাম দিন'); return; } update((d) => { const l = { id: uid('l'), name: name.trim(), log: [] }; logTo(l, 'নতুন লাইন তৈরি হলো'); d.lines.push(l); }); setName(''); setAdd(false); }}>রাখুন</button></div>
       </Sheet>}
     </>
   );
@@ -2373,7 +2378,7 @@ function Categories() {
         <PageFoot shown={shown} total={tops.length} sentinel={sentinel} more={more} />
       </div>
       {form && <CategoryForm init={form.init || (form.parent ? { id: null, name: '', parentId: form.parent } : null)} onClose={() => setForm(null)}
-        onSave={(k) => { update((d) => { const ex = k.id && d.categories.find((x) => x.id === k.id); if (ex) { if (ex.name !== k.name) logTo(ex, 'নাম ' + ex.name + ' › ' + k.name); if (ex.parentId !== k.parentId) logTo(ex, 'উপরের ক্যাটাগরি বদলালো'); Object.assign(ex, { name: k.name, parentId: k.parentId }); } else { const n = { ...k, id: 'k' + uid(), log: [] }; logTo(n, 'নতুন ক্যাটাগরি তৈরি হলো'); d.categories.push(n); } }); setForm(null); say('রাখা হলো'); }} />}
+        onSave={(k) => { update((d) => { const ex = k.id && d.categories.find((x) => x.id === k.id); if (ex) { if (ex.name !== k.name) logTo(ex, 'নাম ' + ex.name + ' › ' + k.name); if (ex.parentId !== k.parentId) logTo(ex, 'উপরের ক্যাটাগরি বদলালো'); Object.assign(ex, { name: k.name, parentId: k.parentId }); } else { const n = { ...k, id: uid('k'), log: [] }; logTo(n, 'নতুন ক্যাটাগরি তৈরি হলো'); d.categories.push(n); } }); setForm(null); say('রাখা হলো'); }} />}
     </>
   );
 }
@@ -2424,7 +2429,7 @@ function OrderNew() {
     if (!count) { say('কোন মাল কয়টি লাগবে দিন'); return; }
     if (short.length && !ack) { setWarn(true); return; }
     const no = db.settings.orderNo;
-    update((d) => { d.settings.orderNo += 1; d.orders.push({ id: 'o' + uid(), no, date: today(), customerId: cid, staff: user, status: 'request', note: note.trim(), items: chosen.map((x) => ({ pid: x.e.p.id, vid: x.e.v.id, qty: x.v, price: x.e.p.ws })), log: [{ t: today(), text: 'অর্ডার নিলেন ' + user + (short.length ? ' (স্টক কম দেখে)' : '') }], billNo: null }); });
+    update((d) => { d.settings.orderNo += 1; d.orders.push({ id: uid('o'), no, date: today(), customerId: cid, staff: user, status: 'request', note: note.trim(), items: chosen.map((x) => ({ pid: x.e.p.id, vid: x.e.v.id, qty: x.v, price: x.e.p.ws })), log: [{ t: today(), text: 'অর্ডার নিলেন ' + user + (short.length ? ' (স্টক কম দেখে)' : '') }], billNo: null }); });
     say('অর্ডার ' + dn(no) + ' রাখা হলো — দোকানে বিল হবে'); back();
   };
   return (
@@ -2691,6 +2696,51 @@ function Repairs() {
       </Sheet>}
     </>
   );
+}
+
+// ---------- server mode: products, customers, suppliers (step 2c) ----------
+// Called inside update() with a key made outside it, so one save is one queue item. Edits send changed fields only.
+const diff = (a, b) => Object.fromEntries(Object.entries(b).filter(([k, v]) => JSON.stringify(a[k] ?? null) !== JSON.stringify(v ?? null)));
+function prodBody(p) {
+  return { name: p.name, category_id: p.catId || null, ws_price: p.ws, min_price: p.min, low_at: p.lowAt ?? null,
+    warranty_n: p.warranty ? p.warranty.n : null, warranty_unit: p.warranty ? p.warranty.u : null, serial_required: !!p.serial,
+    tags: (p.tags || []).filter(Boolean), recipe: (p.bom || []).map((b) => ({ part_id: b.pid, qty: b.qty })) };
+}
+// added = new variants [{ id, name, sku, barcode, open }]; opening stock goes with the product's cost
+function qProduct(key, before, p, added) {
+  if (!SERVER) return;
+  const vars = added.map((v) => ({ id: v.id, ...(v.name ? { name: v.name } : {}), ...(v.sku ? { sku: v.sku } : {}), ...(v.barcode ? { barcode: v.barcode } : {}), ...(v.open > 0 ? { opening_qty: v.open } : {}) }));
+  const opening = added.some((v) => v.open > 0) ? { opening_cost: p.cost, business_date: today() } : {};
+  let body;
+  if (!before) body = { id: p.id, type: p.type, ...prodBody(p), variants: vars, ...opening };
+  else {
+    body = diff(prodBody(before), prodBody(p));
+    const renamed = p.variants.filter((v) => { const o = before.variants.find((y) => y.id === v.id); return o && o.name !== v.name; }).map((v) => ({ id: v.id, name: v.name }));
+    if (renamed.length || vars.length) body.variants = [...renamed, ...vars];
+    Object.assign(body, opening);
+    if (!Object.keys(body).length) return;
+  }
+  enqueue({ key, method: before ? 'PATCH' : 'POST', path: '/products' + (before ? '/' + p.id : ''), body, makes: before ? [] : [p.id],
+    uses: [before && p.id, ...(p.bom || []).map((b) => b.pid)], label: (before ? 'মাল বদল · ' : 'নতুন মাল · ') + p.name });
+}
+const custBody = (c) => ({ name: c.name, kind: c.kind === 'b2c' ? 'person' : 'shop', phone: c.phone || null, whatsapp: c.sameWa ? null : c.wa || null,
+  whatsapp_same: !!c.sameWa, line_id: c.line || null, address: c.address || null, credit_limit_amount: c.limit || 0, pay_day: c.payDay || null });
+function qCustomer(key, before, c) {
+  if (!SERVER) return;
+  let body;
+  if (!before) { body = { id: c.id, ...custBody(c), business_date: today() }; if (!body.credit_limit_amount) delete body.credit_limit_amount; if (!body.pay_day) delete body.pay_day; } // owner-only fields
+  else { body = diff(custBody(before), custBody(c)); if (!Object.keys(body).length) return; }
+  enqueue({ key, method: before ? 'PATCH' : 'POST', path: '/customers' + (before ? '/' + c.id : ''), body, makes: before ? [] : [c.id], uses: [before && c.id],
+    label: (before ? 'কাস্টমার বদল · ' : 'নতুন কাস্টমার · ') + c.name });
+}
+const supBody = (s) => ({ name: s.name, phone: s.phone || null, address: s.address || null });
+function qSupplier(key, before, s) {
+  if (!SERVER) return;
+  let body;
+  if (!before) body = { id: s.id, ...supBody(s), business_date: today() };
+  else { body = diff(supBody(before), supBody(s)); if (!Object.keys(body).length) return; }
+  enqueue({ key, method: before ? 'PATCH' : 'POST', path: '/suppliers' + (before ? '/' + s.id : ''), body, makes: before ? [] : [s.id], uses: [before && s.id],
+    label: (before ? 'সাপ্লায়ার বদল · ' : 'নতুন সাপ্লায়ার · ') + s.name });
 }
 
 // ---------- server mode: queue items for money screens (step 2b) ----------
@@ -3487,7 +3537,7 @@ function Staffs() {
             if (x.role !== v.role) ch.push('রোল › ' + (d.roles.find((r) => r.id === v.role) || {}).name);
             if (JSON.stringify(x.overrides || {}) !== JSON.stringify(v.overrides || {})) ch.push('আলাদা অনুমতি বদলালো');
             Object.assign(x, v); if (ch.length) logTo(x, ch.join(', '));
-          } else { const x = { ...v, id: 'u' + uid(), active: true, log: [] }; logTo(x, 'নতুন স্টাফ যোগ হলো · ' + (d.roles.find((r) => r.id === v.role) || {}).name); d.staff.push(x); }
+          } else { const x = { ...v, id: uid('u'), active: true, log: [] }; logTo(x, 'নতুন স্টাফ যোগ হলো · ' + (d.roles.find((r) => r.id === v.role) || {}).name); d.staff.push(x); }
         });
         say(v.id ? 'রাখা হলো' : v.name + ' যোগ হলো — নম্বর আর পিন জানিয়ে দিন'); setEdit(null);
       }} />}
@@ -3548,7 +3598,7 @@ function RoleForm({ init, onClose }) {
         if (r.name !== name.trim()) logTo(r, 'নাম ' + r.name + ' › ' + name.trim());
         if (on || off) logTo(r, 'অনুমতি বদলালো: ' + (on ? bn(on) + 'টি চালু' : '') + (on && off ? ', ' : '') + (off ? bn(off) + 'টি বন্ধ' : ''));
         r.name = name.trim(); r.perms = [...perms];
-      } else { const r = { id: 'r' + uid(), name: name.trim(), perms: [...perms], log: [] }; logTo(r, 'নতুন রোল তৈরি হলো · ' + bn(perms.size) + 'টি অনুমতি'); d.roles.push(r); }
+      } else { const r = { id: uid('r'), name: name.trim(), perms: [...perms], log: [] }; logTo(r, 'নতুন রোল তৈরি হলো · ' + bn(perms.size) + 'টি অনুমতি'); d.roles.push(r); }
     });
     say(init ? 'রোল রাখা হলো' : name.trim() + ' রোল তৈরি হলো'); onClose();
   };
@@ -3593,7 +3643,7 @@ function Deliveries({ tab: initTab }) {
     if (!chosen.length) { say('কোন মেমো যাবে বাছুন'); return; }
     const u = people.find((x) => x.id === who); if (!u) { say('কে নিয়ে যাবে বাছুন'); return; }
     update((d) => {
-      const no = (d.trips || []).length + 1; const id = 't' + uid(); const date = dayISO(when);
+      const no = (d.trips || []).length + 1; const id = uid('t'); const date = dayISO(when);
       d.trips = d.trips || []; d.trips.push({ id, no, date, personId: u.id, person: u.name, by: user, at: stamp(), memoNos: chosen.map((x) => x.no), status: 'open', pickups: [], notes: [] });
       chosen.forEach((x) => { const m = d.sales.find((y) => y.no === x.no); m.delivery.status = 'onway'; m.delivery.tripId = id; m.delivery.log.push({ t: stamp(), by: user, text: 'ট্রিপে দিলেন · ' + u.name + (when ? ' · কাল' : '') }); });
     });
@@ -3968,7 +4018,7 @@ function PayAccounts({ update }) {
   const save = () => {
     if (!f.name.trim() || !f.number.trim()) { say('নাম আর নম্বর দিন'); return; }
     const rec = { ...f, name: f.name.trim(), number: f.number.trim(), charge: f.charge ? Number(f.charge) : null };
-    update((d) => { d.settings.payAccounts = d.settings.payAccounts || []; const i = d.settings.payAccounts.findIndex((a) => a.id === rec.id); if (i >= 0) d.settings.payAccounts[i] = rec; else d.settings.payAccounts.push({ ...rec, id: 'a' + uid() }); }, false, 'টাকা নেওয়ার মাধ্যম: ' + PAY_TYPES[rec.type][0] + ' · ' + rec.name + (f.id ? ' বদলালো' : ' যোগ হলো'));
+    update((d) => { d.settings.payAccounts = d.settings.payAccounts || []; const i = d.settings.payAccounts.findIndex((a) => a.id === rec.id); if (i >= 0) d.settings.payAccounts[i] = rec; else d.settings.payAccounts.push({ ...rec, id: uid('a') }); }, false, 'টাকা নেওয়ার মাধ্যম: ' + PAY_TYPES[rec.type][0] + ' · ' + rec.name + (f.id ? ' বদলালো' : ' যোগ হলো'));
     setF(null);
   };
   const del = () => { update((d) => { d.settings.payAccounts = d.settings.payAccounts.filter((a) => a.id !== f.id); }, false, 'টাকা নেওয়ার মাধ্যম মুছলো: ' + f.name); setF(null); };
@@ -4007,10 +4057,10 @@ export function applyImport(d, type, checked, dupMode, user) {
   const res = { added: 0, updated: 0, skipped: 0, stockRows: 0, newCats: 0, newLines: 0 };
   const catFor = (path) => {
     let parent = null; let id = null;
-    path.forEach((nm) => { let k = d.categories.find((c) => (c.parentId || null) === parent && c.name.trim() === nm); if (!k) { k = { id: 'k' + uid(), name: nm, parentId: parent, log: [] }; logTo(k, 'Excel থেকে তৈরি'); d.categories.push(k); res.newCats++; } parent = k.id; id = k.id; });
+    path.forEach((nm) => { let k = d.categories.find((c) => (c.parentId || null) === parent && c.name.trim() === nm); if (!k) { k = { id: uid('k'), name: nm, parentId: parent, log: [] }; logTo(k, 'Excel থেকে তৈরি'); d.categories.push(k); res.newCats++; } parent = k.id; id = k.id; });
     return id;
   };
-  const lineFor = (nm) => { if (!nm) return ''; let l = d.lines.find((x) => x.name.trim() === nm); if (!l) { l = { id: 'l' + uid(), name: nm, log: [] }; logTo(l, 'Excel থেকে তৈরি'); d.lines.push(l); res.newLines++; } return l.id; };
+  const lineFor = (nm) => { if (!nm) return ''; let l = d.lines.find((x) => x.name.trim() === nm); if (!l) { l = { id: uid('l'), name: nm, log: [] }; logTo(l, 'Excel থেকে তৈরি'); d.lines.push(l); res.newLines++; } return l.id; };
   checked.forEach((row) => {
     if (row.status === 'error' || (row.status === 'dup' && dupMode !== 'update')) { res.skipped++; return; }
     const x = row.data;
@@ -4023,7 +4073,7 @@ export function applyImport(d, type, checked, dupMode, user) {
       }
       const catId = x.cat.length ? catFor(x.cat) : null;
       const top = catId ? kById(d, catTop(d, catId)) : null;
-      const id = 'p' + uid();
+      const id = uid('p');
       const p = { id, name: x.name, catId, type: x.type, cost: x.cost, ws: x.ws, min: x.min, lowAt: x.lowAt, warranty: x.warranty, icon: (top && ICON_FOR_TOP[top.name]) || 'box', serial: false, bom: [], tags: x.tags, hasVar: false, lastCost: x.cost, stock: 0, damaged: 0, repaired: 0, batches: [], variants: [], log: [] };
       d.products.push(p); logTo(p, 'Excel থেকে আনা হলো');
       const v = newVariant(d, ''); p.variants.push(v);
@@ -4037,11 +4087,11 @@ export function applyImport(d, type, checked, dupMode, user) {
         if (x.address && c.address !== x.address) { c.address = x.address; ch.push('ঠিকানা'); }
         if (x.limit && c.limit !== x.limit) { c.limit = x.limit; ch.push('বাকির সীমা'); }
         if (ch.length) logTo(c, 'Excel থেকে বদলালো: ' + ch.join(', ')); res.updated++; return; }
-      const c = { id: 'c' + uid(), name: x.name, kind: x.kind, phone: x.phone, wa: x.wa || x.phone, sameWa: !x.wa, line: lineFor(x.line), address: x.address, photo: null, limit: x.limit, payDay: '', openingDue: x.due, log: [] };
+      const c = { id: uid('c'), name: x.name, kind: x.kind, phone: x.phone, wa: x.wa || x.phone, sameWa: !x.wa, line: lineFor(x.line), address: x.address, photo: null, limit: x.limit, payDay: '', openingDue: x.due, log: [] };
       logTo(c, 'Excel থেকে আনা হলো' + (x.due ? ' · আগের বাকি ' + tk(x.due) : '')); d.customers.push(c); res.added++;
     } else {
       if (row.status === 'dup') { const sp = sById(d, row.dup); if (x.phone && sp.phone !== x.phone) { sp.phone = x.phone; logTo(sp, 'Excel থেকে বদলালো: মোবাইল'); } res.updated++; return; }
-      const sp = { id: 's' + uid(), name: x.name, phone: x.phone, openingDue: x.due, log: [] };
+      const sp = { id: uid('s'), name: x.name, phone: x.phone, openingDue: x.due, log: [] };
       logTo(sp, 'Excel থেকে আনা হলো' + (x.due ? ' · আগের পাওনা ' + tk(x.due) : '')); d.suppliers.push(sp); res.added++;
     }
   });
