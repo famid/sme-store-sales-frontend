@@ -3,7 +3,7 @@ import { IMPORTS, downloadTemplate, readFile, checkRows, downloadSkipped } from 
 import {
   repo, clone, uid, uuid, today, deviceCode, r2, addPeriod, setDataDigits, EXP_CATS, PERMS, ALL_PERMS, can as canDo, roleOf, session, setActor, logTo, stamp, mv, stockIn, stockOut, vOf, newVariant, nextBarcode, ensureBarcodes,
   pById, cById, sById, kById, saleByNo, live, grnByNo, roundTotal, dayISO, lineName, waOf, catPath, catTop, inCat, matchProduct, byBarcode,
-  customerDue, unverifiedOnline, rejectOnline, overLimitSales, staffExpenses, heldCash, staffCashOuts, ledger, supplierDue, can as canFor, jobUntick, jobHeld, jobMissing, jobMissingSplit, jobRealWith, jobRealIfFinish, jobFoundLater, failedValue, failedCount, jobTick, jobPendingChecks, jobCanUndo, jobUndo, jobPartial, jobFinish, jobStart, jobTake, jobReturn, jobMade, jobFail, jobSubmit, PAY_TYPES, accOf, accName, withCharge, salePays, isCash, DSTAT, isDel, notYet, reserveOut, transitMove, effTotal, coming, supplierLedger, grnTotal, flags, unmatched, soldQty, replacedQty, productMoves, dayCash, periodReport,
+  docNo, customerDue, unverifiedOnline, rejectOnline, overLimitSales, staffExpenses, heldCash, staffCashOuts, ledger, supplierDue, can as canFor, jobUntick, jobHeld, jobMissing, jobMissingSplit, jobRealWith, jobRealIfFinish, jobFoundLater, failedValue, failedCount, jobTick, jobPendingChecks, jobCanUndo, jobUndo, jobPartial, jobFinish, jobStart, jobTake, jobReturn, jobMade, jobFail, jobSubmit, PAY_TYPES, accOf, accName, withCharge, salePays, isCash, DSTAT, isDel, notYet, reserveOut, transitMove, effTotal, coming, supplierLedger, grnTotal, flags, unmatched, soldQty, replacedQty, productMoves, dayCash, periodReport,
 } from './data.js';
 import {
   AppCtx, useApp, bn, en, num, tk, dm, dmy, banglaDate, longDate, nowTime, Ic, PIc, Circle,
@@ -22,7 +22,7 @@ const emptyCart = () => ({ items: [], customerId: null, orderId: null, pay: 'cas
 const OWNER_ONLY = ['deliveries', 'tripClose', 'productForm', 'repairs', 'staffs', 'jobPerson', 'jobReport'];
 // Which permission(s) open which screen (any one is enough).
 const SCREEN_PERM = {
-  sale: ['sell'], checkout: ['sell'], bill: ['sell', 'memos', 'returns', 'order'], purchase: ['grn'], grns: ['grn'], grn: ['grn'], suppliers: ['grn'], supplier: ['grn'],
+  sale: ['sell'], checkout: ['sell'], bill: ['sell', 'memos', 'returns', 'order'], purchase: ['grn'], supRet: ['grn'], grns: ['grn'], grn: ['grn'], suppliers: ['grn'], supplier: ['grn'],
   khata: ['customers'], customer: ['customers'], orders: ['order', 'sell'], orderNew: ['order'], order: ['order', 'sell'],
   expense: ['expense'], returns: ['returns'], returnsList: ['retList'], memos: ['memos'], closing: ['closing'], reports: ['reports'],
   assembly: ['make'], jobNew: ['make'], job: ['make'],
@@ -168,7 +168,7 @@ function App({ initial }) {
   const suspended = SERVER && srv && srv.shop && srv.shop.status === 'suspended';
   const S = {
     home: Home, sale: Sale, checkout: Checkout, bill: Bill, stock: Stock, product: ProductDetail, productForm: ProductForm,
-    purchase: Purchase, assembly: Assembly, khata: Khata, customer: Customer, orders: Orders, orderNew: OrderNew, order: OrderDetail,
+    purchase: Purchase, supRet: SupReturn, assembly: Assembly, khata: Khata, customer: Customer, orders: Orders, orderNew: OrderNew, order: OrderDetail,
     returns: Returns, repairs: Repairs, expense: Expense, closing: Closing, reports: Reports, more: More, settings: Settings,
     suppliers: Suppliers, supplier: SupplierDetail, categories: Categories, lines: Lines, line: LineDetail,
     memos: Memos, grns: Grns, grn: GrnDetail, returnsList: ReturnsList, staffs: Staffs, history: HistoryPage, imports: Imports, jobReport: JobReportPage, jobNew: JobNew, job: JobPage, jobPerson: JobPerson, deliveries: Deliveries, myTrip: MyTrip, deliver: Deliver, handover: Handover, tripClose: TripClose,
@@ -1261,6 +1261,7 @@ function ProductDetail({ pid }) {
           {p.type === 'assembled'
             ? <button className="mini soft" onClick={() => { resolve('repair'); say('১টি মেরামতে পাঠানো হলো'); }}>১টি মেরামতে পাঠান</button>
             : <div className="grid2"><button className="mini soft" onClick={() => { resolve('back'); say('সাপ্লায়ার বদলে দিল — স্টকে ফিরলো'); }}>সাপ্লায়ার বদলে দিল</button><button className="mini danger" onClick={() => { resolve('loss'); say('১টি লস হিসেবে লেখা হলো'); }}>লস ধরুন</button></div>}
+          {p.type !== 'assembled' && supRetOn() && <button className="mini soft" onClick={() => go('supRet', { pid })}>সাপ্লায়ারকে ফেরত (টাকা ফেরত / পাওনা কাটা)</button>}
         </div>}
         {p.type === 'assembled' && <div className="card cardpad">
           <div className="b" style={{ marginBottom: 6 }}>১টি বানাতে লাগে</div>
@@ -1539,7 +1540,7 @@ function LedgerTable({ rows, cols, totalLabel, total, onRow, pkey }) {
 function SupplierDetail({ sid }) {
   const { db, update, go, say, user, me } = useApp();
   const s = sById(db, sid);
-  const [pay, setPay] = useState(false); const [edit, setEdit] = useState(false);
+  const [pay, setPay] = useState(false); const [edit, setEdit] = useState(false); const [sr, setSr] = useState(null);
   if (!s) return <><Header title="সাপ্লায়ার" /><div className="empty">পাওয়া যায়নি</div></>;
   const due = supplierDue(db, sid); const rows = supplierLedger(db, sid);
   return (
@@ -1551,8 +1552,13 @@ function SupplierDetail({ sid }) {
           <button className="btn btn-pri" style={{ fontSize: 16 }} onClick={() => setPay(true)}><Ic n="wallet" />টাকা দিলাম</button>
           <button className="btn btn-sec" style={{ fontSize: 16 }} onClick={() => go('purchase', { sid })}><Ic n="truck" />মাল কেনা</button>
         </div>
-        <LedgerTable pkey={'s' + sid} rows={rows} cols={['দিলাম', 'মাল এলো']} totalLabel="মোট পাওনা" total={due} onRow={(r) => r.grn && go('grn', { no: r.grn })} />
-        <div className="tiny muted">GRN-এ চাপ দিলে কোন মাল এসেছিল দেখাবে।</div>
+        {supRetOn() && <button className="btn btn-soft btn-full" style={{ fontSize: 16 }} onClick={() => go('supRet', { sid })}><Ic n="ret" />মাল ফেরত দিলাম</button>}
+        <LedgerTable pkey={'s' + sid} rows={rows} cols={['দিলাম', 'মাল এলো']} totalLabel="মোট পাওনা" total={due} onRow={(r) => (r.grn ? go('grn', { no: r.grn }) : r.supRet && setSr((db.supReturns || []).find((x) => x.id === r.supRet)))} />
+        <div className="tiny muted">GRN বা ফেরতে চাপ দিলে কোন মাল ছিল দেখাবে।</div>
+        {sr && <Sheet title={'ফেরত ' + dn(sr.no) + ' · ' + dmy(sr.date)} onClose={() => setSr(null)}>
+          <div className="card list">{sr.items.map((i, k) => { const p = pById(db, i.pid); return <div key={k} className="li"><span style={{ flex: 1 }}>{p ? vName(p, i.vid) : ''}{i.bucket === 'damaged' ? ' (নষ্ট)' : ''}<br /><span className="tiny muted">{bn(i.qty)}টি × {tk(i.price)}</span></span><b>{tk(r2(i.qty * i.price))}</b></div>; })}</div>
+          <div className="row" style={{ marginTop: 10 }}><span>মোট ফেরত {tk(sr.total)}{sr.cash ? ' · নগদ পেলাম ' + tk(sr.cash) : ''}</span><span className="tiny muted">{sr.by}</span></div>
+        </Sheet>}
         <History src={{ k: 'supplier', id: sid }} title="সাপ্লায়ারের তথ্যে কে কী করলো" />
       </div>
       {pay && <Keypad title={s.name + ' কে দিলাম'} hint={'পাওনা ' + tk(due)} value={0} onClose={() => setPay(false)} onDone={(n) => { if (n > 0) { const spId = uid(); qSupplierPay(spId, sid, n, null, s.name); update((d) => d.supplierPayments.push({ id: spId, date: today(), supplierId: sid, amount: n, by: user, byId: me.id, at: stamp() })); say(tk(n) + ' দেওয়া লেখা হলো'); } setPay(false); }} />}
@@ -1634,6 +1640,81 @@ function Purchase({ pid: initPid, sid: initSid }) {
       {pickP && <ProductPicker title="কোন মাল এলো?" filter={(x) => x.type !== 'assembled'} onClose={() => setPickP(false)} onPick={(x) => { setPickP(false); if (x.hasVar) setPickV(x); else addLine(x, x.variants[0]); }} />}
       {pickV && <VariantPick p={pickV} onClose={() => setPickV(null)} onPick={(v) => { addLine(pickV, v); setPickV(null); }} />}
       {scan && <ScanSheet onClose={() => setScan(false)} onFound={(r) => { addLine(r.p, r.v); setScan(false); say(vName(r.p, r.v.id) + ' যোগ হলো'); }} />}
+    </>
+  );
+}
+// ---------- সাপ্লায়ারকে ফেরত: goods the supplier accepted back (purchases.md rule 12–16) ----------
+// The server can switch it off per shop (features.supplier_returns); demo always has it.
+const supRetOn = () => !SERVER || ((loginInfo.get() || {}).features || {}).supplier_returns !== false;
+function SupReturn({ sid: initSid, pid: initPid }) {
+  const { db, update, say, back, user, me } = useApp();
+  const [sid, setSid] = useState(initSid || null);
+  const [lines, setLines] = useState(() => { const p = initPid && pById(db, initPid); return p ? [{ key: uid(), pid: p.id, vid: damVar(p), bucket: p.damaged > 0 ? 'damaged' : 'good', qty: 1, price: p.lastCost }] : []; });
+  const [cash, setCash] = useState(0);
+  const [pickS, setPickS] = useState(false); const [pickP, setPickP] = useState(false); const [pickV, setPickV] = useState(null);
+  const s = sid && sById(db, sid);
+  const total = r2(lines.reduce((a, l) => a + l.qty * l.price, 0));
+  const due = s ? supplierDue(db, s.id) : 0; const after = r2(due - (total - Math.min(cash, total)));
+  const setLine = (key, patch) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const addLine = (p, v) => setLines((ls) => (ls.some((l) => l.vid === v.id && l.bucket === 'good') ? ls : [...ls, { key: uid(), pid: p.id, vid: v.id, bucket: 'good', qty: 1, price: p.lastCost }]));
+  const left = (l) => { const p = pById(db, l.pid); return l.bucket === 'damaged' ? p.damaged : vOf(p, l.vid).stock; };
+  const save = () => {
+    if (!s) { say('সাপ্লায়ার বাছুন'); setPickS(true); return; }
+    const ok = lines.filter((l) => l.qty > 0);
+    if (!ok.length) { say('মাল, সংখ্যা আর দাম দিন'); return; }
+    const over = ok.find((l) => l.qty > left(l)); if (over) { say(pById(db, over.pid).name + ': ' + (over.bucket === 'damaged' ? 'নষ্ট মাল' : 'স্টকে') + ' আছে ' + bn(left(over)) + 'টি'); return; }
+    if (cash > total + 0.001) { say('নগদ ফেরতের চেয়ে বেশি হতে পারে না'); return; }
+    const no = db.settings.supRetNo || 1; const id = uid(); const ref = 'সাপ্লায়ারকে ফেরত ' + docNo(db, no);
+    // damaged stock is per variant on the server: send a variant that holds it
+    const vidFor = (l) => { const p = pById(db, l.pid); return l.bucket === 'damaged' && !((p.damagedVar || {})[l.vid] > 0) ? damVar(p) : l.vid || p.variants[0].id; };
+    if (SERVER) enqueue({ path: '/supplier-returns', makes: [id], uses: [sid, ...ok.map((l) => l.pid)], label: 'ফেরত ' + dn(no) + ' · ' + s.name + ' · ' + tk(total),
+      body: { id, number: deviceCode(db) + '-' + no, business_date: today(), supplier_id: sid, cash_amount: cash,
+        lines: ok.map((l) => ({ product_id: l.pid, variant_id: vidFor(l), bucket: l.bucket, qty: l.qty, unit_price: l.price })) } });
+    update((d) => {
+      d.settings.supRetNo = no + 1;
+      const items = ok.map((l) => {
+        const x = pById(d, l.pid); const cost = x.cost; const vid = vidFor(l);
+        if (l.bucket === 'damaged') { x.damaged -= l.qty; addDamVar(x, vid, -l.qty); mv(d, x.id, 'supret', -l.qty, 'damaged', ref); }
+        else stockOut(d, x.id, l.vid, l.qty, 'supret', ref);
+        // loss / gain is worked out by the report from these lines (as the server does)
+        return { pid: l.pid, vid, bucket: l.bucket, qty: l.qty, price: l.price, cost };
+      });
+      d.supReturns = d.supReturns || [];
+      d.supReturns.push({ id, no, date: today(), supplierId: sid, items, total, cash: Math.min(cash, total), note: '', by: user, byId: me.id, at: stamp() });
+    });
+    say(ref + ' রাখা হলো'); back();
+  };
+  return (
+    <>
+      <Header title="সাপ্লায়ারকে ফেরত" sub={'ফেরত নং ' + dn(db.settings.supRetNo || 1)} />
+      <div className="pad stack">
+        <button className="card li" onClick={() => setPickS(true)}>
+          {s ? <span className="ava">{s.name.slice(0, 2)}</span> : <Circle n="supplier" size={42} />}
+          <span style={{ flex: 1 }}><span className="b" style={{ display: 'block' }}>{s ? s.name : 'সাপ্লায়ার বাছুন'}</span>{s ? <span className="tiny out">আগের পাওনা {tk(due)}</span> : <span className="tiny muted">যে সাপ্লায়ার মাল ফেরত নিলো</span>}</span>
+          <Ic n="next" s={20} />
+        </button>
+        <div className="sec">কোন মাল ফেরত দিলেন? ({bn(lines.length)})</div>
+        {lines.map((l) => { const p = pById(db, l.pid); return (
+          <div key={l.key} className="card cardpad stack" style={{ gap: 8 }}>
+            <div className="row"><span className="row" style={{ gap: 10 }}><span className="ph" style={{ width: 38, height: 38 }}><PIc p={p} s={20} /></span><span><b>{vName(p, l.vid)}</b><br /><span className="tiny muted">স্টক {bn(vOf(p, l.vid).stock)}{p.damaged > 0 ? ' · নষ্ট ' + bn(p.damaged) : ''} · শেষ কেনা {tk(p.lastCost)}</span></span></span>
+              <button className="iconbtn" style={{ color: 'var(--out)' }} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label="বাদ দিন"><Ic n="trash" s={20} /></button></div>
+            <div className="seg">{[['good', 'ভালো'], ['damaged', 'নষ্ট']].map(([k, t]) => <button key={k} className={l.bucket === k ? 'on' : ''} disabled={k === 'damaged' && !(p.damaged > 0)} onClick={() => setLine(l.key, { bucket: k })}>{t}</button>)}</div>
+            <div className="grid2" style={{ alignItems: 'end' }}>
+              <AmountField compact label="কয়টি" prefix="" decimal={false} value={l.qty} onChange={(v) => setLine(l.key, { qty: v })} warn={l.qty > left(l)} />
+              <AmountField places={4} compact label="প্রতিটির দাম" value={l.price} onChange={(v) => setLine(l.key, { price: v })} />
+            </div>
+            <div className="row tiny muted"><span>{l.qty > left(l) ? <span className="tag">{l.bucket === 'damaged' ? 'নষ্ট মাল' : 'স্টকে'} আছে {bn(left(l))}টি</span> : l.bucket === 'damaged' ? 'নষ্ট মাল থেকে যাবে' : 'ভালো স্টক থেকে যাবে'}</span><b style={{ color: 'var(--ink)' }}>{tk(r2(l.qty * l.price))}</b></div>
+          </div>); })}
+        <button className="btn btn-soft btn-full" onClick={() => setPickP(true)}><Ic n="plus" />মাল যোগ করুন</button>
+        <div className="card cardpad"><div className="row"><span>মোট ফেরত</span><span className="num" style={{ fontSize: 24 }}>{tk(total)}</span></div></div>
+        <AmountField label="নগদ পেলাম" value={cash} onChange={setCash} warn={cash > total} />
+        {s && <div className="row"><span className="muted">পাওনা {tk(due)} › </span><span className={'b ' + (after < 0 ? 'in' : 'out')}>{after < 0 ? 'অগ্রিম ' + tk(-after) : tk(after)}</span></div>}
+        <div style={{ height: 70 }} />
+      </div>
+      <div className="bar"><button className="btn btn-pri btn-full" onClick={save}>রাখুন</button></div>
+      {pickS && <SupplierPicker onClose={() => setPickS(false)} onPick={(x) => { setSid(x.id); setPickS(false); }} />}
+      {pickP && <ProductPicker title="কোন মাল ফেরত দিলেন?" filter={(x) => x.type !== 'assembled'} onClose={() => setPickP(false)} onPick={(x) => { setPickP(false); if (x.hasVar) setPickV(x); else addLine(x, x.variants[0]); }} />}
+      {pickV && <VariantPick p={pickV} onClose={() => setPickV(null)} onPick={(v) => { addLine(pickV, v); setPickV(null); }} />}
     </>
   );
 }
@@ -2919,12 +3000,12 @@ function Closing() {
     ['সকালের ক্যাশ', c.open, c.prevClose ? 'গতরাতের গোনা' + (c.prevClose.out ? ' − নেওয়া ' + tk(c.prevClose.out) : '') + (c.late ? (c.late > 0 ? ' + ' : ' − ') + 'বন্ধের পরে ' + tk(Math.abs(c.late)) : '') : c.missed ? 'গতকাল বন্ধ হয়নি — হিসাব থেকে' : 'সেটিংস থেকে', 0],
     ['নগদ বিক্রি', c.sales, '', 1], ['বাকি আদায়', counterColl, '', 1],
     ['ট্রিপ থেকে', c.tripCash || 0, tripsToday.map((x) => x.person).join(', '), 1],
-    ['স্টাফের আদায় থেকে', c.handCash || 0, '', 1], ['অনলাইন ক্যাশ করে দিলো', c.cashedOut || 0, '', 1], ['ড্রয়ারে রাখলাম', c.cashIn || 0, '', 1],
+    ['স্টাফের আদায় থেকে', c.handCash || 0, '', 1], ['অনলাইন ক্যাশ করে দিলো', c.cashedOut || 0, '', 1], ['ড্রয়ারে রাখলাম', c.cashIn || 0, '', 1], ['সাপ্লায়ার ফেরতে নগদ', c.supRet || 0, '', 1],
     ['খরচ', c.exp, '', -1], ['সাপ্লায়ারকে দিলাম', c.sup, '', -1], ['নগদ ফেরত', c.refund, '', -1], ['ড্রয়ার থেকে নিলাম', c.cashOut || 0, '', -1],
   ].filter((x, k) => k === 0 || x[1]);
   const fieldNotes = [...openTrips.map((x) => [x.person, r2(db.payments.filter((p) => p.tripId === x.id && !p.handedAt && isCash(p)).reduce((a, p) => a + p.amount, 0)), 'ট্রিপ বন্ধ হলে যোগ হবে', null]), ...held.map((h) => [h.by, h.total, 'বুঝে পেলে যোগ হবে', h])].filter((x) => x[1] > 0);
   const review = [
-    ...co.map((x) => ({ key: 'co' + x.id, tag: 'স্টাফের নগদ', text: x.text + ' · ' + tk(x.amount), sub: x.by, btn: 'ঠিক আছে', act: () => online(() => review({ ret: 'return', sp: 'supplier_payment', grn: 'grn' }[x.kind], x.id, 'staff_cashout'), () => update((d) => { if (x.kind === 'ret') d.returns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'sp') d.supplierPayments.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'grn') d.grns.find((y) => y.id === x.id).okPaid = { by: user, t: stamp() }; })) })),
+    ...co.map((x) => ({ key: 'co' + x.id, tag: x.kind === 'sr' ? 'স্টাফের সাপ্লায়ার ফেরত' : 'স্টাফের নগদ', text: x.text + ' · ' + tk(x.amount), sub: x.by, btn: 'ঠিক আছে', act: () => online(() => review({ ret: 'return', sp: 'supplier_payment', grn: 'grn', sr: 'supplier_return' }[x.kind], x.id, x.kind === 'sr' ? 'staff_supplier_return' : 'staff_cashout'), () => update((d) => { if (x.kind === 'sr') d.supReturns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'ret') d.returns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'sp') d.supplierPayments.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'grn') d.grns.find((y) => y.id === x.id).okPaid = { by: user, t: stamp() }; })) })),
     ...sx.map((e) => ({ key: 'sx' + e.id, tag: 'স্টাফের খরচ', text: e.cat + ' ' + tk(e.amount) + (e.note ? ' · ' + e.note : ''), sub: e.staff, btn: 'ঠিক আছে', act: () => online(() => review('expense', e.id, 'staff_expense'), () => update((d) => { d.expenses.find((y) => y.id === e.id).ok = { by: user, t: stamp() }; })) })),
     ...ol.map((x) => ({ key: 'ol' + x.id, tag: 'সীমার বেশি বাকি', text: (cById(db, x.customerId) || {}).name + ' — সীমার চেয়ে ' + tk(x.overLimit.over) + ' বেশি', sub: x.staff + ' · মেমো ' + dn(x.no), btn: 'ঠিক আছে', act: () => online(() => review('sale', x.id, 'over_limit'), () => update((d) => { const m = d.sales.find((y) => y.id === x.id); m.overLimit.ok = true; (m.history = m.history || []).push({ t: stamp(), by: user, text: 'সীমার বেশি বাকি — মালিক দেখে ঠিক বললেন' }); })) })),
     ...fl.map((f) => ({ key: f.sale.id + f.idx, tag: f.kind === 'cost' ? 'কেনা দামের নিচে' : 'কম দামে', text: f.it.name + ' ' + tk(f.it.price) + ' বেচলো' + (f.kind === 'cost' ? (can('cost') ? ' (কেনা ' + tk(r2(f.it.cost)) + ')' : '') : ' (কমপক্ষে ' + tk(f.it.min) + ')'), sub: f.sale.staff + ' · মেমো ' + dn(f.sale.no), btn: 'ঠিক আছে', act: () => online(async (fresh) => review('sale_line', await saleIdOf(db, fresh, f.sale.id, 'items', f.idx), f.kind === 'cost' ? 'below_cost' : 'below_floor'), () => update((d) => { const sl = d.sales.find((x) => x.id === f.sale.id); sl.items[f.idx].reviewed = true; (sl.history = sl.history || []).push({ t: today(), by: user, text: f.it.name + ' কম দামে বিক্রি — মালিক দেখে ঠিক বললেন' }); })) })),

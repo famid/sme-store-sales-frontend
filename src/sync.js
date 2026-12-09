@@ -94,7 +94,7 @@ export function toDb(m, info, prevDb) {
   const prev = same ? prevDb.settings : {};
   // also this device's numbers the server already used after login (e.g. SKUs an online Excel import made)
   const dev = (info.device && info.device.code) || 'A';
-  const SEEN = { memo: ['sales', 'number'], order: ['orders', 'number'], grn: ['grns', 'number'], sku: ['product_variants', 'sku'] };
+  const SEEN = { memo: ['sales', 'number'], order: ['orders', 'number'], grn: ['grns', 'number'], supret: ['supplier_returns', 'number'], sku: ['product_variants', 'sku'] };
   const seen = (k) => { const [t, f] = SEEN[k] || []; return Math.max(0, ...Object.values((t && m.tables[t]) || {}).map((r) => String(r[f] || ''))
     .filter((x) => x.startsWith(dev + '-')).map((x) => parseInt(x.slice(dev.length + 1), 10)).filter(Number.isFinite)); };
   const nextNo = (k, local) => Math.max(Math.max(num(last[k]), seen(k), FLOOR[k] || 0) + 1, num(prev[local]));
@@ -106,7 +106,7 @@ export function toDb(m, info, prevDb) {
     shop: m.shopName || info.shop.name, shopId: info.shop.id, address: s.address || '', phone: s.phone || '', device: (info.device && info.device.code) || 'A',
     costing: s.costing || 'avg', rounding: s.rounding || 'off', openingCash: num(s.opening_cash_amount), digits: s.digits || 'bn',
     online: false, pending: 0, printer: String(s.printer_width || 58), trxRequired: s.trx_required !== false,
-    memoNo: nextNo('memo', 'memoNo'), orderNo: nextNo('order', 'orderNo'), grnNo: nextNo('grn', 'grnNo'),
+    memoNo: nextNo('memo', 'memoNo'), orderNo: nextNo('order', 'orderNo'), grnNo: nextNo('grn', 'grnNo'), supRetNo: nextNo('supret', 'supRetNo'),
     skuNo: lastNo('sku', 'skuNo'), bcNo: lastNo('barcode', 'bcNo'), jobNo: lastNo('job', 'jobNo'),
     payAccounts, ownerRoleId: [...ownerIds][0] || null,
     barcode: { on: !!bl.on, size: bl.size || '38x25', showPrice: bl.show_price !== false, showShop: bl.show_shop !== false, afterGrn: bl.after_grn !== false },
@@ -306,7 +306,7 @@ export function toDb(m, info, prevDb) {
     t.shortGoods = returns.filter((r) => r.tripId === t.id && r.outcome === 'lost').reduce((a, r) => a + r.qty, 0);
   });
 
-  // ----- part 3 B: purchases (supplier returns skipped, decision 16) -----
+  // ----- part 3 B: purchases + supplier returns -----
   const grnLines = group('grn_lines', 'grn_id');
   const grnRows = live('grns');
   const grnNoOf = Object.fromEntries(grnRows.map((g) => [g.id, g.number]));
@@ -316,6 +316,12 @@ export function toDb(m, info, prevDb) {
     items: (grnLines[g.id] || []).sort((a, b) => a.line_no - b.line_no).map((l) => ({ pid: l.product_id, vid: l.variant_id, qty: num(l.qty), cost: num(l.purchase_price ?? l.unit_cost) })),
     paid: num(g.paid_amount), by: nameOf(g.staff_id || g.created_by), byId: g.staff_id || g.created_by || null, at: at(g.created_at),
     ...(g.note ? { note: g.note } : {}),
+  }));
+  const srLines = group('supplier_return_lines', 'supplier_return_id');
+  const supReturns = live('supplier_returns').map((r) => ({
+    id: r.id, no: r.number, date: day(r.business_date), supplierId: r.supplier_id, total: num(r.total_amount), cash: num(r.cash_amount), note: r.note || '',
+    items: (srLines[r.id] || []).sort((a, b) => a.line_no - b.line_no).map((l) => ({ pid: l.product_id, vid: l.variant_id, bucket: l.bucket, qty: num(l.qty), price: num(l.unit_price), cost: num(l.unit_cost) })),
+    by: nameOf(r.created_by), byId: r.created_by || null, at: at(r.created_at),
   }));
   const supplierPayments = live('supplier_payments').map((x) => ({
     id: x.id, date: day(x.business_date), supplierId: x.supplier_id, amount: num(x.amount), by: nameOf(x.created_by), byId: x.created_by || null, at: at(x.created_at),
@@ -437,7 +443,7 @@ export function toDb(m, info, prevDb) {
     else if (v.entity === 'supplier_payment') { if (spById[v.entity_id]) spById[v.entity_id].ok = ok; }
     else if (v.entity === 'grn') { if (grnById[v.entity_id]) grnById[v.entity_id].okPaid = ok; }
     else if (v.entity === 'return') { if (retById[v.entity_id]) retById[v.entity_id].ok = ok; }
-    // supplier_return: skipped (decision 16)
+    else if (v.entity === 'supplier_return') { const r = supReturns.find((y) => y.id === v.entity_id); if (r) r.ok = ok; }
   });
   const imports = live('imports').map((x) => ({
     t: at(x.created_at), by: nameOf(x.created_by), type: x.type, added: num(x.added), updated: num(x.updated), skipped: num(x.skipped),
@@ -459,7 +465,7 @@ export function toDb(m, info, prevDb) {
     })),
     suppliers: live('suppliers').map((x) => ({ id: x.id, name: x.name, phone: x.phone || '', address: x.address || '', openingDue: due('suppliers', x.id) })),
     sales, payments, returns, repairs, losses, orders, grns,
-    supplierPayments, expenses, priceLog, assemblies, closings, moves: [...carry, ...moves], trips, jobs, cashMoves, handovers, imports,
+    supReturns, supplierPayments, expenses, priceLog, assemblies, closings, moves: [...carry, ...moves], trips, jobs, cashMoves, handovers, imports,
     // phone-only conveniences survive a rebuild from the server
     recentSuppliers: (same && prevDb.recentSuppliers) || [], recentBuyers: (same && prevDb.recentBuyers) || [], recentCats: (same && prevDb.recentCats) || [],
   };

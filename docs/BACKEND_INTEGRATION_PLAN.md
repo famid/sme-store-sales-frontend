@@ -23,8 +23,8 @@ Sync rules: backend `docs/rules/01-GLOBAL-RULES.md` section P (rules 66-73). Log
 | 13 | `due_entries` (opening / corrections) are not shown as their own খাতা lines; they are inside `openingDue` (decision 9). |
 | 14 | Trip pickups are notes only ("দোকান থেকে নিয়ে এলাম"); copied as they are. |
 | 15 | A closed trip's cash summary comes from `handovers` (kind `trip`) in the same part as trips. |
-| 16 | Supplier returns: skipped for now (no app screen yet; to be built in the frontend later). Supplier due and stock still match the server (server totals). |
-| 17 | Drawer: the phone keeps `settings.cashStart` (morning cash of the first downloaded day) = opening cash + (server's expected today − phone's), so today's drawer matches the server. The setting "প্রথম দিনের সকালের ক্যাশ" is not changed; demo has no `cashStart`. Known limit: skipped supplier-return cash (decision 16) makes days before it show that amount off. |
+| 16 | Supplier returns: built (2026-12-09, step 2i). Before that they were skipped. |
+| 17 | Drawer: the phone keeps `settings.cashStart` (morning cash of the first downloaded day) = opening cash + (server's expected today − phone's), so today's drawer matches the server. The setting "প্রথম দিনের সকালের ক্যাশ" is not changed; demo has no `cashStart`. |
 | 18 | Offline = only the backend's `@OfflineAllowed` actions (26). Everything else (settings, staff, roles, devices, payment accounts, লাইন, categories, trip make/close, owner production steps, repair finish, online money verify, বুঝে পেলাম, cash in/out, "ঠিক আছে", Excel import, due adjustments) needs internet: the phone says "এই কাজে ইন্টারনেট লাগবে" and saves nothing. If categories / লাইন are needed offline later: change the backend first, then the frontend. |
 
 ## Step 1 — login + first download
@@ -81,6 +81,7 @@ Check the backend first for every group; ask the owner only about real mismatche
 | 2e-2 | Returns (queued; a warranty return's replace memo is made by the server, the phone does not upload its own), damaged stock + resolve (queued), repair finish (online only), quick-line match (queued) | Done |
 | 2f | Production: maker entries + entry removal (queued); job start and owner steps (online only) | Done |
 | 2h | Use the backend's FRONTEND-NEEDS #1–4, #6: shop name in `PATCH /shop-settings` (download reads `shop.name`); product cost in `PATCH /products/:id`; a sale sends its own line + payment ids; pickups without `variant_id`; `repair_ids` on warranty returns and damaged → repair (repair finish uses the phone id); login retry without `device_keys` removed | Done |
+| 2i | Supplier returns (সাপ্লায়ারকে ফেরত): supplier page "মাল ফেরত দিলাম" + damaged stock "সাপ্লায়ারকে ফেরত"; lines good / damaged, price from last purchase, নগদ পেলাম → drawer, rest cuts the due (below ৳০ = অগ্রিম); ledger row with details; staff returns in "দেখে নিন"; loss / gain in the report from the lines; permission `grn`; hidden when the shop's `supplier_returns` feature is off. Queued (POST /supplier-returns), numbered like GRNs (`supret` counter) | Done |
 
 Found on the way: every download also counts this device's numbers already on the server (an online Excel import uses SKUs). Since 2h the phone names a sale's lines and payments itself; the queue's `<saleId>#L<n>` line ids stay only for sales queued before 2h.
 

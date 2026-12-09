@@ -153,7 +153,7 @@ export const EXP_CATS = [
 // Stock movement types: label and filter group (in / out / bad)
 export const MOVE = {
   opening: ['শুরুর স্টক', 'in'], grn: ['মাল কেনা', 'in'], make: ['নিজে তৈরি', 'in'], ret: ['ফেরত এলো', 'in'],
-  fixnew: ['মেরামত হয়ে স্টকে', 'in'], supback: ['সাপ্লায়ার বদলে দিল', 'in'],
+  fixnew: ['মেরামত হয়ে স্টকে', 'in'], supback: ['সাপ্লায়ার বদলে দিল', 'in'], supret: ['সাপ্লায়ারকে ফেরত', 'out'],
   sale: ['বিক্রি', 'out'], salerep: ['মেরামতি মাল বিক্রি', 'out'], replace: ['ওয়ারেন্টিতে বদলে দেওয়া', 'out'],
   used: ['তৈরিতে লাগলো', 'out'], match: ['দ্রুত বিক্রি মেলানো', 'out'],
   damage: ['নষ্ট হলো', 'bad'], faulty: ['নষ্ট ফেরত এলো', 'bad'], fixrep: ['মেরামতি স্টকে গেল', 'bad'],
@@ -443,7 +443,7 @@ export function seed(size = 'small') {
       { id: 'u2', name: 'সুমন', phone: '01811-111111', pin: '1111', role: 'sr', active: true, overrides: { make: true } },
       { id: 'u3', name: 'জয়', phone: '01911-222222', pin: '2222', role: 'dsr', active: true, overrides: {} },
     ],
-    categories: [], lines: [], products: [], customers: [], suppliers: [], sales: [], payments: [], returns: [], repairs: [], losses: [], orders: [], grns: [],
+    categories: [], lines: [], products: [], customers: [], suppliers: [], sales: [], payments: [], returns: [], repairs: [], losses: [], orders: [], grns: [], supReturns: [],
     supplierPayments: [], expenses: [], priceLog: [], assemblies: [], closings: [], moves: [], trips: [], recentSuppliers: ['s1', 's2'], recentBuyers: ['c1', 'c2'], recentCats: [],
   };
   // categories (stored as a tree with parentId; the UI shows two levels)
@@ -711,12 +711,14 @@ export function supplierDue(db, sid) {
   const s = sById(db, sid); if (!s) return 0;
   const g = db.grns.filter((x) => x.supplierId === sid).reduce((a, x) => a + grnTotal(x) - x.paid, 0);
   const pay = db.supplierPayments.filter((p) => p.supplierId === sid).reduce((a, p) => a + p.amount, 0);
-  return r2(s.openingDue + g - pay);
+  const back = (db.supReturns || []).filter((r) => r.supplierId === sid).reduce((a, r) => a + r.total - r.cash, 0); // নগদ পেলাম doesn't cut the due
+  return r2(s.openingDue + g - pay - back);
 }
 export function supplierLedger(db, sid) {
   const s = sById(db, sid); const rows = [];
   db.grns.filter((g) => g.supplierId === sid).forEach((g) => rows.push({ date: g.date, text: 'GRN ' + docNo(db, g.no) + ' · ' + bnd(g.items.length) + 'টি মাল' + (g.by ? ' · ' + g.by : ''), inn: g.paid, out: grnTotal(g), grn: g.no }));
   db.supplierPayments.filter((p) => p.supplierId === sid).forEach((p) => rows.push({ date: p.date, text: 'টাকা দিলাম' + (p.by ? ' · ' + p.by : ''), inn: p.amount, out: 0 }));
+  (db.supReturns || []).filter((r) => r.supplierId === sid).forEach((r) => rows.push({ date: r.date, text: 'ফেরত ' + docNo(db, r.no) + ' · ' + bnd(r.items.length) + 'টি মাল' + (r.cash ? ' · নগদ পেলাম ৳' + bnd(r.cash) : '') + (r.by ? ' · ' + r.by : ''), inn: r2(r.total - r.cash), out: 0, supRet: r.id }));
   rows.sort((a, b) => (a.date < b.date ? 1 : -1));
   if (s && s.openingDue) rows.push({ date: '', text: 'আগের পাওনা', inn: 0, out: s.openingDue });
   return rows;
@@ -740,6 +742,7 @@ export function staffCashOuts(db) {
   const out = [];
   db.returns.filter((r) => r.type === 'commercial' && r.method === 'cash' && !r.tripId && notOwner(r.byId) && !r.ok).forEach((r) => out.push({ kind: 'ret', id: r.id, amount: r.amount, by: r.staff, text: 'নগদ ফেরত · ' + ((db.customers.find((c) => c.id === r.customerId) || {}).name || 'সাধারণ') + ' · মেমো ' + docNo(db, r.saleNo) + ' · ' + r.name + ' ' + bnd(r.qty) + 'টি' }));
   db.supplierPayments.filter((p) => notOwner(p.byId) && !p.ok).forEach((p) => out.push({ kind: 'sp', id: p.id, amount: p.amount, by: p.by, text: 'সাপ্লায়ারকে নগদ · ' + ((db.suppliers.find((x) => x.id === p.supplierId) || {}).name || '') }));
+  (db.supReturns || []).filter((r) => notOwner(r.byId) && !r.ok).forEach((r) => out.push({ kind: 'sr', id: r.id, amount: r.total, by: r.by, text: 'ফেরত ' + docNo(db, r.no) + ' · ' + ((db.suppliers.find((x) => x.id === r.supplierId) || {}).name || '') + (r.cash ? ' · নগদ পেলাম ৳' + bnd(r.cash) : '') }));
   db.grns.filter((g) => g.paid > 0 && notOwner(g.byId) && !g.okPaid).forEach((g) => out.push({ kind: 'grn', id: g.id, amount: g.paid, by: g.by, text: 'মাল কেনায় নগদ দিলো · GRN ' + docNo(db, g.no) + ' · ' + ((db.suppliers.find((x) => x.id === g.supplierId) || {}).name || '') }));
   return out;
 }
@@ -813,6 +816,7 @@ export function dayCash(db, d) {
   const cashedOut = (db.trips || []).filter((t) => t.cashedOut && t.cashedOut.date === d).reduce((a, t) => a + t.cashedOut.amount, 0);
   const sup = db.supplierPayments.filter((p) => p.date === d).reduce((a, p) => a + p.amount, 0)
     + db.grns.filter((g) => g.date === d).reduce((a, g) => a + g.paid, 0);
+  const supRet = r2((db.supReturns || []).filter((r) => r.date === d).reduce((a, r) => a + r.cash, 0)); // সাপ্লায়ার ফেরতে নগদ পেলাম
   const refund = db.returns.filter((r) => r.date === d && r.type === 'commercial' && r.method === 'cash').reduce((a, r) => a + r.amount, 0);
   const credit = L.filter((s) => (isDel(s) ? effDate(s) === d : s.date === d)).reduce((a, s) => a + s.due, 0);
   const total = L.filter((s) => s.kind === 'sale' && effDate(s) === d).reduce((a, s) => a + effTotal(s), 0);
@@ -821,7 +825,7 @@ export function dayCash(db, d) {
   // owner puts money in / takes money out during the day
   const cm = (db.cashMoves || []).filter((x) => x.date === d);
   const cashIn = r2(cm.filter((x) => x.kind === 'in').reduce((a, x) => a + x.amount, 0)); const cashOut = r2(cm.filter((x) => x.kind === 'out').reduce((a, x) => a + x.amount, 0));
-  return { open, prevClose: prev || null, missed, late: late || 0, cashIn, cashOut, sales, coll, tripCash, handCash, exp, sup, refund, credit, total, field, pendingDel, online, cashedOut, expected: r2(open + sales + coll + cashedOut + cashIn - cashOut - exp - sup - refund) };
+  return { open, prevClose: prev || null, missed, late: late || 0, cashIn, cashOut, sales, coll, tripCash, handCash, exp, sup, refund, credit, total, field, pendingDel, online, cashedOut, supRet, expected: r2(open + sales + coll + cashedOut + cashIn + supRet - cashOut - exp - sup - refund) };
 }
 
 export function periodReport(db, days) {
@@ -843,7 +847,9 @@ export function periodReport(db, days) {
   const exp = db.expenses.filter((e) => inP(e.date)).reduce((a, e) => a + e.amount, 0);
   const warranty = db.returns.filter((r) => r.type === 'warranty' && inP(r.date) && r.outcome === 'damaged').reduce((a, r) => a + r.costOut, 0)
     + db.losses.filter((l) => inP(l.date)).reduce((a, l) => a + l.amount, 0)
-    + db.repairs.filter((r) => inP(r.date)).reduce((a, r) => a + (r.cost || 0), 0);
+    + db.repairs.filter((r) => inP(r.date)).reduce((a, r) => a + (r.cost || 0), 0)
+    // supplier returns: good goods below cost = loss; damaged goods were a loss already, so money back is a gain (purchases rule 14)
+    + (db.supReturns || []).filter((r) => inP(r.date)).reduce((a, r) => a + r.items.reduce((x, i) => x + (i.bucket === 'damaged' ? -i.qty * i.price : i.qty * (i.cost - i.price)), 0), 0);
   const gross = revenue - cogs;
   const top = Object.entries(byP).sort((a, b) => b[1] - a[1]).slice(0, 5);
   const pendingDel = r2(live(db).filter((s) => notYet(s)).reduce((a, s) => a + s.total, 0));
