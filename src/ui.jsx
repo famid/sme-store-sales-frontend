@@ -66,6 +66,8 @@ const I = {
 };
 export const ICON_FOR_CAT = { 'চার্জার': 'p_charger', 'ক্যাবল': 'p_cable', 'ব্যাটারি': 'p_battery', 'ডিসপ্লে': 'p_display', 'পাওয়ার ব্যাংক': 'p_power', 'নিজস্ব': 'p_charger', 'যন্ত্রাংশ': 'p_chip' };
 export const Ic = ({ n, s = 22, w = 1.75, style }) => { const C = I[n] || IconPackage; return <C size={s} stroke={w} style={style} aria-hidden="true" />; };
+// a product's photo when it has one, else its icon (fills the .ph box)
+export const PIc = ({ p, s = 22, w }) => (p && p.photo ? <img src={p.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} /> : <Ic n={p && p.icon} s={s} w={w} />);
 export const Circle = ({ n, size = 44, tone = 'brand' }) => <span className={'circ ' + tone} style={{ width: size, height: size }}><Ic n={n} s={Math.round(size * 0.5)} /></span>;
 
 // ---------- layout pieces ----------

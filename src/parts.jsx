@@ -1,7 +1,7 @@
 import React from 'react';
 import { api } from './api.js';
 import { uid, kById, catPath, W_UNITS, matchProduct, byBarcode, vOf, logTo } from './data.js';
-import { useApp, bn, tk, Ic, Circle, Sheet, Stepper, listen } from './ui.jsx';
+import { useApp, bn, tk, Ic, PIc, Circle, Sheet, Stepper, listen } from './ui.jsx';
 
 const { useState, useEffect, useRef } = React;
 
@@ -241,7 +241,7 @@ export function ProductPicker({ title, filter, onPick, onClose }) {
     <Sheet title={title} onClose={onClose}>
       <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="নাম, লোকাল নাম বা SKU" aria-label="খুঁজুন" style={{ marginBottom: 10 }} />
       <div className="card list">
-        {list.slice(0, shown).map((p) => <button key={p.id} className="li" onClick={() => onPick(p)}><span className="ph" style={{ width: 40, height: 40 }}><Ic n={p.icon} s={22} /></span><span style={{ flex: 1, minWidth: 0 }}><span className="b" style={{ display: 'block' }}>{p.name}</span>{p.hasVar && <span className="tiny muted">{bn(p.variants.length)}টি ধরন</span>}</span><span className="small muted">স্টক {bn(p.stock)}</span></button>)}
+        {list.slice(0, shown).map((p) => <button key={p.id} className="li" onClick={() => onPick(p)}><span className="ph" style={{ width: 40, height: 40 }}><PIc p={p} s={22} /></span><span style={{ flex: 1, minWidth: 0 }}><span className="b" style={{ display: 'block' }}>{p.name}</span>{p.hasVar && <span className="tiny muted">{bn(p.variants.length)}টি ধরন</span>}</span><span className="small muted">স্টক {bn(p.stock)}</span></button>)}
         {!list.length && <div className="empty">পাওয়া যায়নি</div>}
       </div>
       <PageFoot shown={shown} total={list.length} sentinel={ref} more={more} />

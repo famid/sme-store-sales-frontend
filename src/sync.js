@@ -6,6 +6,20 @@ import { kv, ALL_PERMS, isoOf, addPeriod, r2, customerDue, supplierDue, dayCash 
 const MKEY = 'dokan-pos-server';
 const fresh = (shopId) => ({ shopId, marker: null, next: null, tables: {}, balances: { customers: {}, suppliers: {}, drawer: null } });
 
+// Product photos are not in the download (has_photo only): fetch each new / changed one once and keep it in the mirror.
+async function photos(m) {
+  m.photos = m.photos || {};
+  const rows = Object.values(m.tables.products || {});
+  let got = false;
+  for (const p of rows) {
+    const have = m.photos[p.id];
+    if (!p.has_photo || p.deleted_at) { if (have) { delete m.photos[p.id]; got = true; } continue; }
+    if (have && have.v === p.updated_at) continue;
+    try { const r = await api('/products/' + p.id + '/photo'); m.photos[p.id] = { v: p.updated_at, data: r.photo_base64 || r.photo_url || null }; got = true; } catch (e) { /* next download tries again */ }
+  }
+  if (got) await kv.set(MKEY, m);
+}
+
 /** Download all changes since the last marker into the mirror (kv `dokan-pos-server`). Returns the mirror. */
 export async function pull() {
   const info = loginInfo.get();
@@ -36,7 +50,7 @@ export async function pull() {
     m.next = page.more ? page.next : null;
     if (!page.more) { m.marker = page.marker; if (page.shop) m.shopName = page.shop.name; } // shop name: last page only
     await kv.set(MKEY, m); // after every page: a failure resumes from `next`
-    if (!page.more) return m;
+    if (!page.more) { await photos(m); return m; }
   }
 }
 
@@ -113,7 +127,7 @@ export function toDb(m, info, prevDb) {
       id: p.id, name: p.name, catId: p.category_id || null, type: p.type,
       cost: c ? num(c.wac) : 0, lastCost: c ? num(c.last_cost) : 0, ws: num(p.ws_price), min: num(p.min_price),
       stock: 0, lowAt: p.low_at ?? 0, warranty: p.warranty_n ? { n: p.warranty_n, u: p.warranty_unit || 'm' } : null,
-      icon: 'box', damaged: 0, repaired: 0, serial: !!p.serial_required, tags: p.tags || [],
+      icon: 'box', photo: (m.photos && m.photos[p.id] && m.photos[p.id].data) || null, damaged: 0, repaired: 0, serial: !!p.serial_required, tags: p.tags || [],
       bom: (recipe[p.id] || []).map((r) => ({ pid: r.part_id, qty: num(r.qty) })),
       hasVar: variants.length > 1 || variants.some((v) => v.name), variants,
       batches: (fifo[p.id] || []).filter((b) => num(b.qty_left) > 0).map((b) => ({ qty: num(b.qty_left), cost: num(b.unit_cost) })),

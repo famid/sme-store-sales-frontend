@@ -6,7 +6,7 @@ import {
   customerDue, unverifiedOnline, rejectOnline, overLimitSales, staffExpenses, heldCash, staffCashOuts, ledger, supplierDue, can as canFor, jobUntick, jobHeld, jobMissing, jobMissingSplit, jobRealWith, jobRealIfFinish, jobFoundLater, failedValue, failedCount, jobTick, jobPendingChecks, jobCanUndo, jobUndo, jobPartial, jobFinish, jobStart, jobTake, jobReturn, jobMade, jobFail, jobSubmit, PAY_TYPES, accOf, accName, withCharge, salePays, isCash, DSTAT, isDel, notYet, reserveOut, transitMove, effTotal, coming, supplierLedger, grnTotal, flags, unmatched, soldQty, replacedQty, productMoves, dayCash, periodReport,
 } from './data.js';
 import {
-  AppCtx, useApp, bn, en, num, tk, dm, dmy, banglaDate, longDate, nowTime, Ic, Circle,
+  AppCtx, useApp, bn, en, num, tk, dm, dmy, banglaDate, longDate, nowTime, Ic, PIc, Circle,
   SyncBadge, Header, Sheet, sheetClosers, Keypad, setDigits, setDevice, dn, AmountField, Stepper, listen, openWhatsApp, shareText,
 } from './ui.jsx';
 import {
@@ -723,7 +723,7 @@ function Sale() {
             return (
               <button key={e.key} className={'tile' + (n ? ' on' : '')} disabled={e.avail <= 0} onClick={() => add(e)}>
                 {n > 0 && <span className="cnt">{bn(n)}</span>}
-                <span className="ph" style={{ height: 80, width: '100%' }}><Ic n={e.p.icon} s={40} w={1.5} /></span>
+                <span className="ph" style={{ height: 80, width: '100%' }}><PIc p={e.p} s={40} w={1.5} /></span>
                 <span className="nm">{e.name}</span>
                 <span className="small" style={{ marginTop: 2 }}>{e.avail <= 0 ? <span className="tag r">স্টক নেই</span> : lowNow ? <span className="tag">স্টক {bn(e.avail)} · কম</span> : <span className="muted">স্টক {bn(e.avail)}</span>}</span>
               </button>
@@ -1146,7 +1146,7 @@ function Stock({ tab: initTab }) {
           {list.length === 0 && <div className="empty">এখানে কোনো মাল নেই</div>}
           {list.slice(0, shown).map((p) => (
             <button key={p.id} className="li" onClick={() => go('product', { pid: p.id })}>
-              <span className="ph" style={{ width: 46, height: 46 }}><Ic n={p.icon} s={24} /></span>
+              <span className="ph" style={{ width: 46, height: 46 }}><PIc p={p} s={24} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span className="b" style={{ display: 'block' }}>{p.name}</span>
                 <span className="tiny muted">{catPath(db, p.catId) || 'ক্যাটাগরি নেই'}{p.type !== 'part' && ' · কমপক্ষে ' + tk(p.min)}{can('cost') && ' · কেনা ' + tk(p.cost)}</span>
@@ -1324,7 +1324,7 @@ function ProductForm({ pid }) {
   const bomCost = r2(f.bom.reduce((a, b) => a + (pById(db, b.pid) || { cost: 0 }).cost * b.qty, 0));
   const setBom = (partId, qty) => setF((x) => { const has = x.bom.some((b) => b.pid === partId); const bom = qty <= 0 ? x.bom.filter((b) => b.pid !== partId) : has ? x.bom.map((b) => (b.pid === partId ? { ...b, qty } : b)) : [...x.bom, { pid: partId, qty }]; return { ...x, bom }; });
   const setRow = (i, patch) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const [askLoss, setAskLoss] = useState(false);
+  const [askLoss, setAskLoss] = useState(false); const fileRef = useRef(null);
   const save = (lossOk) => {
     if (!f.name.trim()) { say('মালের নাম দিন'); return; }
     if (f.type === 'assembled' && !f.bom.length) { say('কোন কোন যন্ত্রাংশ লাগে বাছুন'); return; }
@@ -1352,8 +1352,9 @@ function ProductForm({ pid }) {
         if (x.lowAt !== base.lowAt) ch.push('কম স্টকের সীমা');
         if (x.hasVar !== base.hasVar || rows.some((r) => !r.id || vOf(x, r.id).name !== r.name.trim())) ch.push('ধরন');
         if (JSON.stringify(x.bom) !== JSON.stringify(base.bom)) ch.push('যন্ত্রাংশ');
+        if ((x.photo || null) !== (base.photo || null)) ch.push('ছবি');
         if (ch.length) logTo(x, 'বদলালেন: ' + ch.join(', '));
-        Object.assign(x, { name: base.name, catId: base.catId, type: base.type, ws: base.ws, min: base.min, lowAt: base.lowAt, warranty: base.warranty, serial: base.serial, bom: base.bom, tags: base.tags, hasVar: base.hasVar, icon: base.icon });
+        Object.assign(x, { name: base.name, catId: base.catId, type: base.type, ws: base.ws, min: base.min, lowAt: base.lowAt, warranty: base.warranty, serial: base.serial, bom: base.bom, tags: base.tags, hasVar: base.hasVar, icon: base.icon, photo: base.photo || null });
         if (x.type !== 'assembled') x.cost = base.cost;
         const added = [];
         rows.forEach((r) => { if (r.id) { vOf(x, r.id).name = r.name.trim(); } else { const v = newVariant(d, r.name.trim()); x.variants.push(v); added.push({ ...v, open: r.open }); if (r.open > 0) stockIn(d, x.id, v.id, r.open, x.cost, 'opening', ''); } });
@@ -1379,7 +1380,8 @@ function ProductForm({ pid }) {
       <Header title={ex ? 'মাল বদলান' : 'নতুন মাল'} right={<span className="own">মালিক</span>} />
       <div className="pad stack">
         <div style={{ display: 'flex', gap: 12 }}>
-          <button className="ph" style={{ width: 96, height: 96, border: '1.5px dashed var(--brand)', flexDirection: 'column', gap: 4, fontWeight: 600, fontSize: 13 }} onClick={() => say('ছবি তোলা পরের ধাপে আসবে')}><Ic n="cam" s={30} />ছবি তুলুন</button>
+          <button className="ph" style={{ width: 96, height: 96, border: '1.5px dashed var(--brand)', flexDirection: 'column', gap: 4, fontWeight: 600, fontSize: 13 }} onClick={() => fileRef.current && fileRef.current.click()}>{f.photo ? <img src={f.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} /> : <><Ic n="cam" s={30} />ছবি তুলুন</>}</button>
+          <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && readPhoto(e.target.files[0], (u) => set('photo', u))} />
           <div className="lbl" style={{ flex: 1 }}>মালের নাম (দরকারি)
             <span style={{ display: 'flex', gap: 6 }}><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} />
               <button className="btn btn-pri" style={{ width: 52, minHeight: 52, padding: 0 }} aria-label="মুখে বলুন" onClick={() => listen((t) => set('name', t), say)}><Ic n="mic" /></button></span>
@@ -1610,7 +1612,7 @@ function Purchase({ pid: initPid, sid: initSid }) {
         <div className="sec">কোন কোন মাল এলো? ({bn(lines.length)})</div>
         {lines.map((l) => { const p = pById(db, l.pid); const st = p.stock; const newAvg = r2((Math.max(0, st) * p.cost + l.qty * l.cost) / Math.max(1, Math.max(0, st) + l.qty)); return (
           <div key={l.key} className="card cardpad stack" style={{ gap: 8 }}>
-            <div className="row"><span className="row" style={{ gap: 10 }}><span className="ph" style={{ width: 38, height: 38 }}><Ic n={p.icon} s={20} /></span><span><b>{vName(p, l.vid)}</b><br /><span className="tiny muted">স্টক {bn(vOf(p, l.vid).stock)} · শেষ কেনা {tk(p.lastCost)}</span></span></span>
+            <div className="row"><span className="row" style={{ gap: 10 }}><span className="ph" style={{ width: 38, height: 38 }}><PIc p={p} s={20} /></span><span><b>{vName(p, l.vid)}</b><br /><span className="tiny muted">স্টক {bn(vOf(p, l.vid).stock)} · শেষ কেনা {tk(p.lastCost)}</span></span></span>
               <button className="iconbtn" style={{ color: 'var(--out)' }} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))} aria-label="বাদ দিন"><Ic n="trash" s={20} /></button></div>
             <div className="grid2" style={{ alignItems: 'end' }}>
               <AmountField compact label="কয়টি" prefix="" decimal={false} value={l.qty} onChange={(v) => setLine(l.key, { qty: v })} />
@@ -1759,7 +1761,7 @@ function JobNew({ pid: initPid }) {
       <div className="pad stack">
         {owner && <MakerPick value={who} onChange={setWho} />}
         <button className="card li" onClick={() => setPick(true)}>
-          {p ? <span className="ph" style={{ width: 44, height: 44 }}><Ic n={p.icon} s={24} /></span> : <Circle n="build" size={44} />}
+          {p ? <span className="ph" style={{ width: 44, height: 44 }}><PIc p={p} s={24} /></span> : <Circle n="build" size={44} />}
           <span style={{ flex: 1 }}><span className="b" style={{ display: 'block' }}>{p ? p.name : 'কী বানাবেন? বাছুন'}</span>{p && <span className="tiny muted">স্টক {bn(p.stock)}</span>}</span><Ic n="next" s={18} />
         </button>
         <AmountField label="কয়টি বানাবেন? (লক্ষ্য)" prefix="" decimal={false} value={qty} onChange={setQty} />
@@ -2511,7 +2513,7 @@ function OrderNew() {
         <div className="card list">
           {rows.slice(0, shown).map((e) => { const v = qty[e.key] || 0; return (
             <div key={e.key} className="row" style={{ padding: '10px 14px' }}>
-              <span className="ph" style={{ width: 40, height: 40 }}><Ic n={e.p.icon} s={22} /></span>
+              <span className="ph" style={{ width: 40, height: 40 }}><PIc p={e.p} s={22} /></span>
               <span style={{ flex: 1, minWidth: 0 }}><span className="b" style={{ display: 'block' }}>{e.name}</span>
                 <span className="tiny muted">{tk(e.p.ws)}</span>{v > e.avail && <span className="tag" style={{ marginLeft: 6 }}>স্টক কম · আছে {bn(e.avail)}</span>}</span>
               {v === 0 ? <button className="mini soft" onClick={() => setQty({ ...qty, [e.key]: 1 })}><Ic n="plus" s={16} />যোগ</button>
@@ -2785,7 +2787,7 @@ const diff = (a, b) => Object.fromEntries(Object.entries(b).filter(([k, v]) => J
 function prodBody(p) {
   return { name: p.name, category_id: p.catId || null, ws_price: p.ws, min_price: p.min, low_at: p.lowAt ?? null,
     warranty_n: p.warranty ? p.warranty.n : null, warranty_unit: p.warranty ? p.warranty.u : null, serial_required: !!p.serial,
-    tags: (p.tags || []).filter(Boolean), recipe: (p.bom || []).map((b) => ({ part_id: b.pid, qty: b.qty })) };
+    tags: (p.tags || []).filter(Boolean), photo_base64: p.photo || null, recipe: (p.bom || []).map((b) => ({ part_id: b.pid, qty: b.qty })) };
 }
 // added = new variants [{ id, name, sku, barcode, open }]; opening stock goes with the product's cost
 function qProduct(key, before, p, added) {
@@ -3499,7 +3501,7 @@ function GrnDetail({ no }) {
       <div className="pad stack">
         <button className="card li" onClick={() => go('supplier', { sid: s.id })}><span className="ava">{s.name.slice(0, 2)}</span><span style={{ flex: 1 }}><span className="b" style={{ display: 'block' }}>{s.name}</span><span className="tiny out">মোট পাওনা {tk(supplierDue(db, s.id))}</span></span><Ic n="next" s={18} /></button>
         <div className="card list">{g.items.map((i, k) => { const p = pById(db, i.pid); return (
-          <button key={k} className="li" onClick={() => go('product', { pid: i.pid })}><span className="ph" style={{ width: 38, height: 38 }}><Ic n={p.icon} s={20} /></span><span style={{ flex: 1 }}>{vName(p, i.vid)}<br /><span className="tiny muted">{bn(i.qty)}টি × {tk(i.cost)}</span></span><b>{tk(r2(i.qty * i.cost))}</b></button>); })}</div>
+          <button key={k} className="li" onClick={() => go('product', { pid: i.pid })}><span className="ph" style={{ width: 38, height: 38 }}><PIc p={p} s={20} /></span><span style={{ flex: 1 }}>{vName(p, i.vid)}<br /><span className="tiny muted">{bn(i.qty)}টি × {tk(i.cost)}</span></span><b>{tk(r2(i.qty * i.cost))}</b></button>); })}</div>
         <div className="card cardpad stack" style={{ gap: 4 }}>
           <div className="row"><span>মোট</span><b>{tk(t)}</b></div>
           <div className="row"><span className="in">এই GRN-এ দিলাম</span><b className="in">{tk(g.paid)}</b></div>

@@ -92,4 +92,4 @@ Backend needs found on the way go to backend `docs/planning/FRONTEND-NEEDS.md` (
 
 ## Step 3 — the rest
 - ~~C6 date mismatch flag in "দেখে নিন".~~ Not needed (owner, 2026-12-09): backend global rule 34 keeps it as a support-only note, not shown to the owner.
-- C7 photo: product photo only (`photo_base64`, ≤ 200 KB; read with `GET /products/:id/photo`). Customer and delivery photos stay on the phone (owner decision). UI not approved yet.
+- C7 photo: product photo only (`photo_base64`, ≤ 200 KB; read with `GET /products/:id/photo`). Customer and delivery photos stay on the phone (owner decision). Done: the form's "ছবি তুলুন" button works (demo too); the photo shows in the product icon boxes; server: `photo_base64` on create / edit, downloads fetch new or changed photos once.
