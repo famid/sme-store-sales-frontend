@@ -1382,7 +1382,6 @@ function ProductForm({ pid }) {
       <div className="pad stack">
         <div style={{ display: 'flex', gap: 12 }}>
           <button className="ph" style={{ width: 96, height: 96, border: '1.5px dashed var(--brand)', flexDirection: 'column', gap: 4, fontWeight: 600, fontSize: 13 }} onClick={() => fileRef.current && fileRef.current.click()}>{f.photo ? <img src={f.photo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} /> : <><Ic n="cam" s={30} />ছবি তুলুন</>}</button>
-          <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && readPhoto(e.target.files[0], (u) => set('photo', u))} />
           <div className="lbl" style={{ flex: 1 }}>মালের নাম (দরকারি)
             <span style={{ display: 'flex', gap: 6 }}><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} />
               <button className="btn btn-pri" style={{ width: 52, minHeight: 52, padding: 0 }} aria-label="মুখে বলুন" onClick={() => listen((t) => set('name', t), say)}><Ic n="mic" /></button></span>
@@ -1443,6 +1442,7 @@ function ProductForm({ pid }) {
           <div className="grid2"><button className="btn btn-sec" style={{ fontSize: 15 }} onClick={() => setAskLoss(false)}>দাম ঠিক করি</button><button className="btn btn-pri" onClick={() => { setAskLoss(false); save(true); }}>তবুও রাখুন</button></div>
         </div>
       </Sheet>}
+      <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && readPhoto(e.target.files[0], (u) => set('photo', u))} /> {/* last: tests count the form inputs in order */}
     </>
   );
 }
@@ -2971,7 +2971,7 @@ async function saleIdOf(db, fresh, saleId, part, i) {
   if (!id) throw new Error('সার্ভারে খুঁজে পাওয়া যায়নি — একটু পরে আবার চেষ্টা করুন');
   return id;
 }
-const review = (entity, id, kind) => api('/reviews', { method: 'POST', body: { entity, entity_id: id, kind } });
+const postReview = (entity, id, kind) => api('/reviews', { method: 'POST', body: { entity, entity_id: id, kind } });
 
 function Closing() {
   const { db, update, say, user, me, can, online } = useApp();
@@ -3005,10 +3005,10 @@ function Closing() {
   ].filter((x, k) => k === 0 || x[1]);
   const fieldNotes = [...openTrips.map((x) => [x.person, r2(db.payments.filter((p) => p.tripId === x.id && !p.handedAt && isCash(p)).reduce((a, p) => a + p.amount, 0)), 'ট্রিপ বন্ধ হলে যোগ হবে', null]), ...held.map((h) => [h.by, h.total, 'বুঝে পেলে যোগ হবে', h])].filter((x) => x[1] > 0);
   const review = [
-    ...co.map((x) => ({ key: 'co' + x.id, tag: x.kind === 'sr' ? 'স্টাফের সাপ্লায়ার ফেরত' : 'স্টাফের নগদ', text: x.text + ' · ' + tk(x.amount), sub: x.by, btn: 'ঠিক আছে', act: () => online(() => review({ ret: 'return', sp: 'supplier_payment', grn: 'grn', sr: 'supplier_return' }[x.kind], x.id, x.kind === 'sr' ? 'staff_supplier_return' : 'staff_cashout'), () => update((d) => { if (x.kind === 'sr') d.supReturns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'ret') d.returns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'sp') d.supplierPayments.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'grn') d.grns.find((y) => y.id === x.id).okPaid = { by: user, t: stamp() }; })) })),
-    ...sx.map((e) => ({ key: 'sx' + e.id, tag: 'স্টাফের খরচ', text: e.cat + ' ' + tk(e.amount) + (e.note ? ' · ' + e.note : ''), sub: e.staff, btn: 'ঠিক আছে', act: () => online(() => review('expense', e.id, 'staff_expense'), () => update((d) => { d.expenses.find((y) => y.id === e.id).ok = { by: user, t: stamp() }; })) })),
-    ...ol.map((x) => ({ key: 'ol' + x.id, tag: 'সীমার বেশি বাকি', text: (cById(db, x.customerId) || {}).name + ' — সীমার চেয়ে ' + tk(x.overLimit.over) + ' বেশি', sub: x.staff + ' · মেমো ' + dn(x.no), btn: 'ঠিক আছে', act: () => online(() => review('sale', x.id, 'over_limit'), () => update((d) => { const m = d.sales.find((y) => y.id === x.id); m.overLimit.ok = true; (m.history = m.history || []).push({ t: stamp(), by: user, text: 'সীমার বেশি বাকি — মালিক দেখে ঠিক বললেন' }); })) })),
-    ...fl.map((f) => ({ key: f.sale.id + f.idx, tag: f.kind === 'cost' ? 'কেনা দামের নিচে' : 'কম দামে', text: f.it.name + ' ' + tk(f.it.price) + ' বেচলো' + (f.kind === 'cost' ? (can('cost') ? ' (কেনা ' + tk(r2(f.it.cost)) + ')' : '') : ' (কমপক্ষে ' + tk(f.it.min) + ')'), sub: f.sale.staff + ' · মেমো ' + dn(f.sale.no), btn: 'ঠিক আছে', act: () => online(async (fresh) => review('sale_line', await saleIdOf(db, fresh, f.sale.id, 'items', f.idx), f.kind === 'cost' ? 'below_cost' : 'below_floor'), () => update((d) => { const sl = d.sales.find((x) => x.id === f.sale.id); sl.items[f.idx].reviewed = true; (sl.history = sl.history || []).push({ t: today(), by: user, text: f.it.name + ' কম দামে বিক্রি — মালিক দেখে ঠিক বললেন' }); })) })),
+    ...co.map((x) => ({ key: 'co' + x.id, tag: x.kind === 'sr' ? 'স্টাফের সাপ্লায়ার ফেরত' : 'স্টাফের নগদ', text: x.text + ' · ' + tk(x.amount), sub: x.by, btn: 'ঠিক আছে', act: () => online(() => postReview({ ret: 'return', sp: 'supplier_payment', grn: 'grn', sr: 'supplier_return' }[x.kind], x.id, x.kind === 'sr' ? 'staff_supplier_return' : 'staff_cashout'), () => update((d) => { if (x.kind === 'sr') d.supReturns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'ret') d.returns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'sp') d.supplierPayments.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'grn') d.grns.find((y) => y.id === x.id).okPaid = { by: user, t: stamp() }; })) })),
+    ...sx.map((e) => ({ key: 'sx' + e.id, tag: 'স্টাফের খরচ', text: e.cat + ' ' + tk(e.amount) + (e.note ? ' · ' + e.note : ''), sub: e.staff, btn: 'ঠিক আছে', act: () => online(() => postReview('expense', e.id, 'staff_expense'), () => update((d) => { d.expenses.find((y) => y.id === e.id).ok = { by: user, t: stamp() }; })) })),
+    ...ol.map((x) => ({ key: 'ol' + x.id, tag: 'সীমার বেশি বাকি', text: (cById(db, x.customerId) || {}).name + ' — সীমার চেয়ে ' + tk(x.overLimit.over) + ' বেশি', sub: x.staff + ' · মেমো ' + dn(x.no), btn: 'ঠিক আছে', act: () => online(() => postReview('sale', x.id, 'over_limit'), () => update((d) => { const m = d.sales.find((y) => y.id === x.id); m.overLimit.ok = true; (m.history = m.history || []).push({ t: stamp(), by: user, text: 'সীমার বেশি বাকি — মালিক দেখে ঠিক বললেন' }); })) })),
+    ...fl.map((f) => ({ key: f.sale.id + f.idx, tag: f.kind === 'cost' ? 'কেনা দামের নিচে' : 'কম দামে', text: f.it.name + ' ' + tk(f.it.price) + ' বেচলো' + (f.kind === 'cost' ? (can('cost') ? ' (কেনা ' + tk(r2(f.it.cost)) + ')' : '') : ' (কমপক্ষে ' + tk(f.it.min) + ')'), sub: f.sale.staff + ' · মেমো ' + dn(f.sale.no), btn: 'ঠিক আছে', act: () => online(async (fresh) => postReview('sale_line', await saleIdOf(db, fresh, f.sale.id, 'items', f.idx), f.kind === 'cost' ? 'below_cost' : 'below_floor'), () => update((d) => { const sl = d.sales.find((x) => x.id === f.sale.id); sl.items[f.idx].reviewed = true; (sl.history = sl.history || []).push({ t: today(), by: user, text: f.it.name + ' কম দামে বিক্রি — মালিক দেখে ঠিক বললেন' }); })) })),
     ...um.map((f) => ({ key: 'um' + f.sale.id + f.idx, tag: 'মেলাতে হবে', text: '“' + f.it.name + '” লিস্টে নেই, ' + tk(f.it.price), sub: f.sale.staff + ' · কোন মাল বাছুন', btn: 'মেলান', soft: true, act: () => setMatch(f) })),
   ];
   const Step = ({ n, done, children, extra }) => <div className="row" style={{ marginTop: 6 }}><span className="b" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15 }}><span style={{ width: 24, height: 24, borderRadius: 999, background: done ? 'var(--brand-soft)' : 'var(--brand)', color: done ? 'var(--brand-t)' : 'var(--on-brand)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 }}>{done ? '✓' : bn(n)}</span>{children}</span>{extra}</div>;

@@ -174,7 +174,7 @@ export function toDb(m, info, prevDb) {
       lineAt[l.id] = { no: x.number, idx };
       const warranty = l.warranty_n ? { n: l.warranty_n, u: l.warranty_unit || 'm' } : null;
       return { lineId: l.id, pid: l.product_id || null, vid: l.variant_id || null, name: l.name, variant: l.quick ? null : 'new', qty: num(l.qty), price: num(l.price),
-        cost: num(l.cost_avg), costFifo: num(l.cost_fifo), min: num(l.floor_price), quick: !!l.quick, matched: !l.quick, reviewed: false,
+        cost: num(l.cost_avg), costFifo: num(l.cost_fifo), min: num(l.floor_price), quick: !!l.quick, matched: !l.quick, reviewed: x.kind === 'replace' || !!x.order_id, // as demo: replacement and order memos need no review
         warranty, warrantyUntil: person && warranty ? addPeriod(date, warranty) : null };
     });
     const pays = salePays[x.id] || [];
