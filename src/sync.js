@@ -154,7 +154,7 @@ export function toDb(m, info, prevDb) {
     const items = (lines[x.id] || []).sort((a, b) => a.line_no - b.line_no).map((l, idx) => {
       lineAt[l.id] = { no: x.number, idx };
       const warranty = l.warranty_n ? { n: l.warranty_n, u: l.warranty_unit || 'm' } : null;
-      return { pid: l.product_id || null, vid: l.variant_id || null, name: l.name, variant: l.quick ? null : 'new', qty: num(l.qty), price: num(l.price),
+      return { lineId: l.id, pid: l.product_id || null, vid: l.variant_id || null, name: l.name, variant: l.quick ? null : 'new', qty: num(l.qty), price: num(l.price),
         cost: num(l.cost_avg), costFifo: num(l.cost_fifo), min: num(l.floor_price), quick: !!l.quick, matched: !l.quick, reviewed: false,
         warranty, warrantyUntil: person && warranty ? addPeriod(date, warranty) : null };
     });

@@ -13,9 +13,9 @@ import {
   usePaged, PageFoot, groupByMonth, MonthFilter, CategoryPicker, CategoryForm, TagInput, WarrantyPicker, wText,
   Barcode, LabelSheet, ScanSheet, ProductPicker, VariantPick, vName,
 } from './parts.jsx';
-import { SERVER, loginInfo, setOnExpired, serverLogin, changePin, serverLogout, lastShopName } from './api.js';
+import { SERVER, api, loginInfo, setOnExpired, serverLogin, changePin, serverLogout, lastShopName } from './api.js';
 import { pull, toDb } from './sync.js';
-import { enqueue, upload, loadQueue, waitingCount, isOnline } from './queue.js';
+import { enqueue, upload, loadQueue, waitingCount, isOnline, NEED_NET } from './queue.js';
 
 const { useState, useRef, useLayoutEffect, useEffect } = React;
 const emptyCart = () => ({ items: [], customerId: null, orderId: null, pay: 'cash', cashIn: 0, note: '', changeText: '', reissueOf: null, deliver: null });
@@ -122,6 +122,22 @@ function App({ initial }) {
   const logout = () => { if (SERVER && waitingCount() > 0) setAskOut(true); else doLogout(); };
   // Server mode: upload the queue, then download; rebuild from the server only when nothing is waiting
   const dbRef = useRef(db); dbRef.current = db;
+  const syncNow = useRef(() => {});
+  /**
+   * Online-only actions (decision 18). Demo: just `apply`. Server: offline -> "এই কাজে ইন্টারনেট লাগবে", nothing saved;
+   * online -> upload what is waiting, `call(fresh)` the server, then `apply` the same local change as demo and download.
+   * `fresh()` = the server's latest data as a db (not shown) — for ids a just-uploaded record got on the server.
+   */
+  const online = async (call, apply) => {
+    if (!SERVER) { apply(); return true; }
+    if (!isOnline()) { say(NEED_NET); return false; }
+    try {
+      await loadQueue();
+      if (!(await upload())) { say('আগের কাজ এখনো ওঠেনি — একটু পরে আবার চেষ্টা করুন'); return false; }
+      await call(async () => toDb(await pull(), srv, dbRef.current));
+    } catch (e) { say(e.offline ? NEED_NET : e.message || 'সার্ভার নিলো না'); return false; }
+    apply(); setTimeout(() => syncNow.current(), 0); return true;
+  };
   useEffect(() => {
     if (!SERVER || !srv || !me) return undefined;
     let on = true; let running = false;
@@ -136,11 +152,11 @@ function App({ initial }) {
         repo.save(n); setDb(n);
       } catch (e) { /* offline or server trouble: next cycle */ } finally { running = false; }
     };
-    cycle();
+    cycle(); syncNow.current = cycle;
     const t = setInterval(cycle, 30000); window.addEventListener('online', cycle);
     return () => { on = false; clearInterval(t); window.removeEventListener('online', cycle); };
   }, [srv, me && me.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ctx = { db, setDb, update, go, back, resetTo, say, owner, user, me, can, logout, cart, setCart, depth: stack.length, theme, setTheme, srv };
+  const ctx = { db, setDb, update, go, back, resetTo, say, owner, user, me, can, logout, cart, setCart, depth: stack.length, theme, setTheme, srv, online };
   const need = SCREEN_PERM[cur.s];
   const blocked = (OWNER_ONLY.includes(cur.s) && !owner) || (need && !need.some((k) => can(k)));
   const bare = (el) => <AppCtx.Provider value={ctx}><div className="app" style={{ paddingBottom: 0 }}>{el}{toast && <div className="toast" role="status">{toast}</div>}</div></AppCtx.Provider>;
@@ -2798,8 +2814,18 @@ function Expense() {
 
 /* ================= CLOSING ================= */
 const NOTES = [1000, 500, 200, 100, 50, 20, 10];
+// server ids for a sale's payment / line (a just-uploaded sale has them only on the server)
+async function saleIdOf(db, fresh, saleId, part, i) {
+  const s = db.sales.find((x) => x.id === saleId); const have = s && s[part][i] && s[part][i][part === 'pays' ? 'id' : 'lineId'];
+  if (have) return have;
+  const n = await fresh(); const f = n.sales.find((x) => x.id === saleId); const id = f && f[part][i] && f[part][i][part === 'pays' ? 'id' : 'lineId'];
+  if (!id) throw new Error('সার্ভারে খুঁজে পাওয়া যায়নি — একটু পরে আবার চেষ্টা করুন');
+  return id;
+}
+const review = (entity, id, kind) => api('/reviews', { method: 'POST', body: { entity, entity_id: id, kind } });
+
 function Closing() {
-  const { db, update, say, user, me, can } = useApp();
+  const { db, update, say, user, me, can, online } = useApp();
   const t = today(); const c = dayCash(db, t);
   const [cnt, setCnt] = useState(Object.fromEntries(NOTES.map((n) => [n, 0])));
   const [coins, setCoins] = useState(0); const [why, setWhy] = useState(''); const [match, setMatch] = useState(null);
@@ -2817,7 +2843,7 @@ function Closing() {
   const staffSales = {}; db.sales.filter((s) => s.date === t && s.kind === 'sale').forEach((s) => { staffSales[s.staff] = staffSales[s.staff] || { n: 0, v: 0 }; staffSales[s.staff].n += 1; staffSales[s.staff].v += s.total; });
   const summary = () => openWhatsApp('*' + db.settings.shop + '* — ' + dmy(t) + '\nমোট বিক্রি: ' + tk(c.total) + '\nনগদ বিক্রি: ' + tk(c.sales) + '\nবাকি আদায়: ' + tk(c.coll) + '\nনতুন বাকি: ' + tk(c.credit) + '\nখরচ: ' + tk(c.exp) + '\nক্যাশে থাকার কথা: ' + tk(c.expected) + (counted ? '\nগুনে পেলাম: ' + tk(counted) + ' (' + (diff === 0 ? 'মিলেছে' : diff < 0 ? tk(-diff) + ' কম' : tk(diff) + ' বেশি') + ')' : '') + '\nমাল কম: ' + (db.products.filter((p) => p.stock <= p.lowAt).slice(0, 10).map((p) => p.name + ' ' + bn(p.stock)).join(', ') || 'নেই') + '\nদেখতে হবে: ' + bn(fl.length + um.length) + 'টি');
   const close = (empty) => { if (!counted && empty !== true) { setAskEmpty(true); return; } if (out > counted) { say('যা গুনেছেন তার চেয়ে বেশি নেওয়া যায় না'); return; } const clId = uid(); update((d) => d.closings.push({ id: clId, date: t, expected: c.expected, counted, diff, note: why, out, by: user, at: stamp() })); qClosing(clId, t, counted, out, why, empty === true, cnt); say('আজকের দোকান বন্ধ হলো' + (out ? ' — কাল সকালে ড্রয়ারে থাকবে ' + tk(r2(counted - out)) : '')); };
-  const handOver = () => { const hd = hand; update((d) => { d.handovers = d.handovers || []; d.payments.filter((p) => p.held && p.held.byId === hd.byId && !p.handedAt).forEach((p) => { p.handedAt = t; p.handedTo = user; }); d.handovers.push({ date: t, byId: hd.byId, person: hd.by, total: hd.total, counted: handCnt, by: user, at: stamp() }); if (handCnt < hd.total) { d.losses.push({ id: uid(), date: t, pid: null, qty: 0, amount: r2(hd.total - handCnt), reason: 'আদায়ের টাকা কম · ' + hd.by, by: user }); const u = d.staff.find((x) => x.id === hd.byId); if (u) logTo(u, 'আদায়ের টাকা কম জমা দিলেন ' + tk(r2(hd.total - handCnt))); } }); setHand(null); say(hd.by + 'এর ' + tk(handCnt) + ' ড্রয়ারে যোগ হলো'); };
+  const handOver = () => { const hd = hand; online(() => api('/handovers', { method: 'POST', body: { id: uuid(), staff_id: hd.byId, payment_ids: hd.list.map((p) => p.id), counted_amount: handCnt, business_date: t } }), () => { update((d) => { d.handovers = d.handovers || []; d.payments.filter((p) => p.held && p.held.byId === hd.byId && !p.handedAt).forEach((p) => { p.handedAt = t; p.handedTo = user; }); d.handovers.push({ date: t, byId: hd.byId, person: hd.by, total: hd.total, counted: handCnt, by: user, at: stamp() }); if (handCnt < hd.total) { d.losses.push({ id: uid(), date: t, pid: null, qty: 0, amount: r2(hd.total - handCnt), reason: 'আদায়ের টাকা কম · ' + hd.by, by: user }); const u = d.staff.find((x) => x.id === hd.byId); if (u) logTo(u, 'আদায়ের টাকা কম জমা দিলেন ' + tk(r2(hd.total - handCnt))); } }); setHand(null); say(hd.by + 'এর ' + tk(handCnt) + ' ড্রয়ারে যোগ হলো'); }); };
   // ---- step 1: what should be in the drawer, line by line (only lines with money) ----
   const tripsToday = (db.trips || []).filter((x) => x.status === 'closed' && (x.closedAt || '').slice(0, 10) === t);
   const counterColl = r2(c.coll - (c.tripCash || 0) - (c.handCash || 0));
@@ -2830,10 +2856,10 @@ function Closing() {
   ].filter((x, k) => k === 0 || x[1]);
   const fieldNotes = [...openTrips.map((x) => [x.person, r2(db.payments.filter((p) => p.tripId === x.id && !p.handedAt && isCash(p)).reduce((a, p) => a + p.amount, 0)), 'ট্রিপ বন্ধ হলে যোগ হবে', null]), ...held.map((h) => [h.by, h.total, 'বুঝে পেলে যোগ হবে', h])].filter((x) => x[1] > 0);
   const review = [
-    ...co.map((x) => ({ key: 'co' + x.id, tag: 'স্টাফের নগদ', text: x.text + ' · ' + tk(x.amount), sub: x.by, btn: 'ঠিক আছে', act: () => update((d) => { if (x.kind === 'ret') d.returns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'sp') d.supplierPayments.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'grn') d.grns.find((y) => y.id === x.id).okPaid = { by: user, t: stamp() }; }) })),
-    ...sx.map((e) => ({ key: 'sx' + e.id, tag: 'স্টাফের খরচ', text: e.cat + ' ' + tk(e.amount) + (e.note ? ' · ' + e.note : ''), sub: e.staff, btn: 'ঠিক আছে', act: () => update((d) => { d.expenses.find((y) => y.id === e.id).ok = { by: user, t: stamp() }; }) })),
-    ...ol.map((x) => ({ key: 'ol' + x.id, tag: 'সীমার বেশি বাকি', text: (cById(db, x.customerId) || {}).name + ' — সীমার চেয়ে ' + tk(x.overLimit.over) + ' বেশি', sub: x.staff + ' · মেমো ' + dn(x.no), btn: 'ঠিক আছে', act: () => update((d) => { const m = d.sales.find((y) => y.id === x.id); m.overLimit.ok = true; (m.history = m.history || []).push({ t: stamp(), by: user, text: 'সীমার বেশি বাকি — মালিক দেখে ঠিক বললেন' }); }) })),
-    ...fl.map((f) => ({ key: f.sale.id + f.idx, tag: f.kind === 'cost' ? 'কেনা দামের নিচে' : 'কম দামে', text: f.it.name + ' ' + tk(f.it.price) + ' বেচলো' + (f.kind === 'cost' ? (can('cost') ? ' (কেনা ' + tk(r2(f.it.cost)) + ')' : '') : ' (কমপক্ষে ' + tk(f.it.min) + ')'), sub: f.sale.staff + ' · মেমো ' + dn(f.sale.no), btn: 'ঠিক আছে', act: () => update((d) => { const sl = d.sales.find((x) => x.id === f.sale.id); sl.items[f.idx].reviewed = true; (sl.history = sl.history || []).push({ t: today(), by: user, text: f.it.name + ' কম দামে বিক্রি — মালিক দেখে ঠিক বললেন' }); }) })),
+    ...co.map((x) => ({ key: 'co' + x.id, tag: 'স্টাফের নগদ', text: x.text + ' · ' + tk(x.amount), sub: x.by, btn: 'ঠিক আছে', act: () => online(() => review({ ret: 'return', sp: 'supplier_payment', grn: 'grn' }[x.kind], x.id, 'staff_cashout'), () => update((d) => { if (x.kind === 'ret') d.returns.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'sp') d.supplierPayments.find((y) => y.id === x.id).ok = { by: user, t: stamp() }; if (x.kind === 'grn') d.grns.find((y) => y.id === x.id).okPaid = { by: user, t: stamp() }; })) })),
+    ...sx.map((e) => ({ key: 'sx' + e.id, tag: 'স্টাফের খরচ', text: e.cat + ' ' + tk(e.amount) + (e.note ? ' · ' + e.note : ''), sub: e.staff, btn: 'ঠিক আছে', act: () => online(() => review('expense', e.id, 'staff_expense'), () => update((d) => { d.expenses.find((y) => y.id === e.id).ok = { by: user, t: stamp() }; })) })),
+    ...ol.map((x) => ({ key: 'ol' + x.id, tag: 'সীমার বেশি বাকি', text: (cById(db, x.customerId) || {}).name + ' — সীমার চেয়ে ' + tk(x.overLimit.over) + ' বেশি', sub: x.staff + ' · মেমো ' + dn(x.no), btn: 'ঠিক আছে', act: () => online(() => review('sale', x.id, 'over_limit'), () => update((d) => { const m = d.sales.find((y) => y.id === x.id); m.overLimit.ok = true; (m.history = m.history || []).push({ t: stamp(), by: user, text: 'সীমার বেশি বাকি — মালিক দেখে ঠিক বললেন' }); })) })),
+    ...fl.map((f) => ({ key: f.sale.id + f.idx, tag: f.kind === 'cost' ? 'কেনা দামের নিচে' : 'কম দামে', text: f.it.name + ' ' + tk(f.it.price) + ' বেচলো' + (f.kind === 'cost' ? (can('cost') ? ' (কেনা ' + tk(r2(f.it.cost)) + ')' : '') : ' (কমপক্ষে ' + tk(f.it.min) + ')'), sub: f.sale.staff + ' · মেমো ' + dn(f.sale.no), btn: 'ঠিক আছে', act: () => online(async (fresh) => review('sale_line', await saleIdOf(db, fresh, f.sale.id, 'items', f.idx), f.kind === 'cost' ? 'below_cost' : 'below_floor'), () => update((d) => { const sl = d.sales.find((x) => x.id === f.sale.id); sl.items[f.idx].reviewed = true; (sl.history = sl.history || []).push({ t: today(), by: user, text: f.it.name + ' কম দামে বিক্রি — মালিক দেখে ঠিক বললেন' }); })) })),
     ...um.map((f) => ({ key: 'um' + f.sale.id + f.idx, tag: 'মেলাতে হবে', text: '“' + f.it.name + '” লিস্টে নেই, ' + tk(f.it.price), sub: f.sale.staff + ' · কোন মাল বাছুন', btn: 'মেলান', soft: true, act: () => setMatch(f) })),
   ];
   const Step = ({ n, done, children, extra }) => <div className="row" style={{ marginTop: 6 }}><span className="b" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15 }}><span style={{ width: 24, height: 24, borderRadius: 999, background: done ? 'var(--brand-soft)' : 'var(--brand)', color: done ? 'var(--brand-t)' : 'var(--on-brand)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 }}>{done ? '✓' : bn(n)}</span>{children}</span>{extra}</div>;
@@ -2874,7 +2900,7 @@ function Closing() {
                   <div key={i} className="row small" style={{ padding: '6px 14px 8px 56px' }}>
                     <span style={{ flex: 1 }}>{tk(x.sent)} · {x.trx || 'TrxID নেই'}<br /><span className="tiny muted">{x.kind === 'sale' ? 'মেমো ' + dn(x.no) : (cById(db, x.customerId) || {}).name}</span></span>
                     {x.field ? <span className="tag">মাঠে আছে</span> : x.rejected ? <span className="tag r">পাইনি · {x.rejected.mode === 'revert' ? 'বাকিতে ফেরত' : 'আমাদের ভুল'}</span> : x.verified ? <span className="tag g">পেয়েছি</span> : <span style={{ display: 'flex', gap: 4 }}>
-                      <button className="mini soft" onClick={() => update((d) => { if (x.kind === 'sale') { const m = d.sales.find((y) => y.no === x.no); m.pays[x.i].verified = true; (m.history = m.history || []).push({ t: stamp(), by: user, text: accName(d, m.pays[x.i].acc) + ' ' + tk(x.sent) + ' পেয়েছি বলে মিলালেন' }); } else { d.payments.find((y) => y.id === x.id).verified = true; } })}>পেয়েছি</button>
+                      <button className="mini soft" onClick={() => online(async (fresh) => api('/payments/' + (x.kind === 'sale' ? await saleIdOf(db, fresh, (db.sales.find((y) => y.no === x.no) || {}).id, 'pays', x.i) : x.id) + '/verify', { method: 'POST' }), () => update((d) => { if (x.kind === 'sale') { const m = d.sales.find((y) => y.no === x.no); m.pays[x.i].verified = true; (m.history = m.history || []).push({ t: stamp(), by: user, text: accName(d, m.pays[x.i].acc) + ' ' + tk(x.sent) + ' পেয়েছি বলে মিলালেন' }); } else { d.payments.find((y) => y.id === x.id).verified = true; } }))}>পেয়েছি</button>
                       <button className="mini" style={{ color: 'var(--out)' }} onClick={() => { setMiss(x); setMissMode(''); setMissNote(''); }}>পাইনি</button></span>}
                   </div>))}
               </div>))}
@@ -2937,7 +2963,7 @@ function Closing() {
           <AmountField label="কত টাকা?" value={mvAmt} onChange={setMvAmt} />
           <input className="input" value={mvNote} onChange={(e) => setMvNote(e.target.value)} placeholder={move === 'in' ? 'কেন? যেমন: ভাংতির জন্য, ব্যাংক থেকে তুললাম' : 'কেন? যেমন: বাড়ির খরচ, ব্যাংকে জমা'} aria-label="কারণ" />
           <div className="tiny muted">খরচ নয় — শুধু ড্রয়ারের টাকা রাখা বা নেওয়া। লাভের হিসাবে আসবে না।</div>
-          <button className="btn btn-pri btn-full" disabled={!mvAmt} onClick={() => { const k = move; update((d) => { d.cashMoves = d.cashMoves || []; d.cashMoves.push({ id: uid(), date: t, kind: k, amount: mvAmt, note: mvNote.trim(), by: user, byId: me.id, at: stamp() }); }); setMove(null); say(k === 'in' ? tk(mvAmt) + ' ড্রয়ারে রাখা হলো' : tk(mvAmt) + ' ড্রয়ার থেকে নেওয়া হলো'); }}>রাখুন</button>
+          <button className="btn btn-pri btn-full" disabled={!mvAmt} onClick={() => { const k = move; const mid = uid(); online(() => api('/cash-moves', { method: 'POST', body: { id: mid, kind: k, amount: mvAmt, note: mvNote.trim() || null, business_date: t } }), () => { update((d) => { d.cashMoves = d.cashMoves || []; d.cashMoves.push({ id: mid, date: t, kind: k, amount: mvAmt, note: mvNote.trim(), by: user, byId: me.id, at: stamp() }); }); setMove(null); say(k === 'in' ? tk(mvAmt) + ' ড্রয়ারে রাখা হলো' : tk(mvAmt) + ' ড্রয়ার থেকে নেওয়া হলো'); }); }}>রাখুন</button>
         </div>
       </Sheet>}
       {fix && closed && <Sheet title="আজকের গোনা ঠিক করুন" onClose={() => setFix(false)}>
@@ -2968,7 +2994,7 @@ function Closing() {
               </button>))}
           </div>
           <input className="input" value={missNote} onChange={(e) => setMissNote(e.target.value)} placeholder="নোট (দরকারি) — যেমন: TrxID ভুল, দোকান পাঠায়নি" aria-label="নোট" />
-          <button className="btn btn-danger btn-full" disabled={!missMode || !missNote.trim()} onClick={() => { update((d) => { rejectOnline(d, miss, missMode, missNote.trim()); }); setMiss(null); say(missMode === 'revert' ? 'কাস্টমারের বাকিতে ফেরত গেল' : 'লস হিসেবে লেখা হলো'); }}>রাখুন</button>
+          <button className="btn btn-danger btn-full" disabled={!missMode || !missNote.trim()} onClick={() => online(async (fresh) => api('/payments/' + (miss.kind === 'sale' ? await saleIdOf(db, fresh, (db.sales.find((y) => y.no === miss.no) || {}).id, 'pays', miss.i) : miss.id) + '/reject', { method: 'POST', body: { mode: missMode, note: missNote.trim() } }), () => { update((d) => { rejectOnline(d, miss, missMode, missNote.trim()); }); setMiss(null); say(missMode === 'revert' ? 'কাস্টমারের বাকিতে ফেরত গেল' : 'লস হিসেবে লেখা হলো'); })}>রাখুন</button>
         </div>
       </Sheet>}
     </>
