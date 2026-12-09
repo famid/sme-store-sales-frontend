@@ -25,10 +25,12 @@ export async function loadQueue() {
  * `localId` = when the server gives the record its own id (e.g. a closing): the answer's id is kept for this phone id,
  * and later paths that contain the phone id get the server id. `idAt` = where that id is in the answer (default 'id').
  * `key` = called inside update(): a second call with the same key replaces the first (never two items for one save).
+ * `lineIds` = a new sale's id: its server line ids are kept as "<saleId>#L<index>" (a delivery queued before the sale uploaded uses those).
+ * Phone ids in a later item's path and body are swapped for the server's.
  */
-export function enqueue({ method = 'POST', path, body, makes = [], uses = [], label = '', localId = null, idAt = 'id', key = null }) {
+export function enqueue({ method = 'POST', path, body, makes = [], uses = [], label = '', localId = null, idAt = 'id', key = null, lineIds = null }) {
   const info = loginInfo.get() || {};
-  const item = { id: uuid(), key, method, path, body, makes, uses: uses.filter(Boolean), label, localId, idAt,
+  const item = { id: uuid(), key, method, path, body, makes, uses: uses.filter(Boolean), label, localId, idAt, lineIds,
     by: info.staff && info.staff.id, shopId: info.shop && info.shop.id, madeAt: new Date().toISOString() };
   const i = key ? st.items.findIndex((x) => x.key === key) : -1;
   if (i >= 0) st.items[i] = { ...item, id: st.items[i].id }; else st.items.push(item);
@@ -51,10 +53,12 @@ export async function upload() {
       const blocked = new Set(st.stuck.flatMap((x) => x.makes || []));
       if (it.uses.some((u) => blocked.has(u))) { refuse(it, 'আগের একটি কাজ আটকে আছে বলে এটাও আটকে গেল', true); continue; }
       try {
-        const path = Object.entries(st.ids).reduce((p, [a, b]) => p.split(a).join(b), it.path);
-        const answer = await api(path, { method: it.method, body: it.body, headers: { 'x-queue-id': it.id, 'x-queued-by': it.by || '', 'x-made-at': it.madeAt } });
+        const swap = (t) => Object.entries(st.ids).reduce((p, [a, b]) => p.split(a).join(b), t);
+        const path = swap(it.path); const body = it.body === undefined ? undefined : JSON.parse(swap(JSON.stringify(it.body)));
+        const answer = await api(path, { method: it.method, body, headers: { 'x-queue-id': it.id, 'x-queued-by': it.by || '', 'x-made-at': it.madeAt } });
         const sid = it.localId && (it.idAt || 'id').split('.').reduce((o, k) => (o ? o[k] : null), answer);
         if (sid) st.ids[it.localId] = sid;
+        if (it.lineIds && answer && answer.lines) [...answer.lines].sort((a, b) => a.line_no - b.line_no).forEach((l, k) => { st.ids[it.lineIds + '#L' + k] = l.id; });
         st.items.shift(); save(); emit();
       } catch (e) {
         // offline / server trouble / session gone: try again later, keep the order

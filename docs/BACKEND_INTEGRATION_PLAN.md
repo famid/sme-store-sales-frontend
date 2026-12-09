@@ -71,10 +71,19 @@ Check the backend first for every group; ask the owner only about real mismatche
 | 2a | Queue engine (kv `dokan-pos-queue`), upload loop, sync icon, "আটকে আছে" list, logout warning, online-only guard; then sales (checkout) | Done |
 | 2b | Khata collections, expenses, cash closing + fixes | Done |
 | 2c | Products, customers, suppliers (new + edits, changed fields only) | Done |
-| 2d | Orders, deliveries, pickups (+ online-only: trip make/close) | To do |
-| 2e | GRN, price changes, supplier payments, returns, damaged stock (+ online-only: repair finish) | To do |
-| 2f | Production entries (+ online-only: owner job steps) | To do |
-| 2g | Online-only management: settings, staff, roles, payment accounts, লাইন, categories, cash in/out, handovers, verify, reviews, import | To do |
+| 2g-1 | Online-only cash screen: বুঝে পেলাম, ঠিক আছে, পেয়েছি / পাইনি, cash in/out (`online()` helper in App) | Done |
+| 2g-2 | Online-only: shop settings, payment accounts, লাইন, categories | Done |
+| 2g-3 | Online-only: staff (new, edit, PIN reset, on/off), roles (new = name then permissions, edit, delete) | Done |
+| 2g-4 | Online-only: Excel import, removing a variant; fix: new supplier's "আগের পাওনা" goes with the new supplier | Done |
+| 2d-1 | Orders: new (queued; the server numbers it), cancel (queued) | Done |
+| 2d-2 | Trips: make + close (online only); deliveries + pickups (queued) | Done |
+| 2e-1 | GRN (queued, with paid amount), new prices after GRN (queued), supplier payments (queued) | To do |
+| 2e-2 | Returns (queued; a warranty return's replace memo is made by the server, the phone does not upload its own), damaged stock + resolve (queued), repair finish (online only), quick-line match (queued) | To do |
+| 2f | Production: maker entries + entry removal (queued); job start and owner steps (online only) | To do |
+
+Found on the way: every download also counts this device's numbers already on the server (an online Excel import uses SKUs). A new sale's server line ids are kept by the queue (`<saleId>#L<n>`), so a delivery queued before the next download still names the right lines. A trip pickup sends the product's first variant (the app picks a product only).
+
+Backend needs found on the way go to backend `docs/planning/FRONTEND-NEEDS.md` (the owner checks and builds them). Each part: build, tests, backend check, update this table, commit.
 
 - Every `update()` save path (77 calls) also adds a server request to the queue: headers `x-queue-id`, `x-queued-by`, `x-made-at`; device date as `business_date`.
 - Upload oldest first, retry automatically (rule 71). A refused item and its dependents go to "আটকে আছে" with the reason; the rest continue (rule 72).

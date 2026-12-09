@@ -125,18 +125,19 @@ function App({ initial }) {
   const syncNow = useRef(() => {});
   /**
    * Online-only actions (decision 18). Demo: just `apply`. Server: offline -> "এই কাজে ইন্টারনেট লাগবে", nothing saved;
-   * online -> upload what is waiting, `call(fresh)` the server, then `apply` the same local change as demo and download.
+   * online -> upload what is waiting, `call(fresh)` the server, then `apply(answer)` the same local change as demo and download.
    * `fresh()` = the server's latest data as a db (not shown) — for ids a just-uploaded record got on the server.
    */
   const online = async (call, apply) => {
     if (!SERVER) { apply(); return true; }
     if (!isOnline()) { say(NEED_NET); return false; }
+    let res;
     try {
       await loadQueue();
       if (!(await upload())) { say('আগের কাজ এখনো ওঠেনি — একটু পরে আবার চেষ্টা করুন'); return false; }
-      await call(async () => toDb(await pull(), srv, dbRef.current));
+      res = await call(async () => toDb(await pull(), srv, dbRef.current));
     } catch (e) { say(e.offline ? NEED_NET : e.message || 'সার্ভার নিলো না'); return false; }
-    apply(); setTimeout(() => syncNow.current(), 0); return true;
+    apply(res); setTimeout(() => syncNow.current(), 0); return true;
   };
   useEffect(() => {
     if (!SERVER || !srv || !me) return undefined;
@@ -853,7 +854,7 @@ function Checkout() {
           ...(old ? { reissue_of_sale_id: old.id, reissue_reason: cart.reissueWhy || 'ভুল ঠিক করা' } : {}),
           ...(cart.orderId ? { order_id: cart.orderId, ...(cart.changeText ? { order_change_note: cart.note || cart.changeText } : {}) } : {}),
         },
-        makes: [saleId], uses: [cart.customerId, old && old.id, cart.orderId, ...lines.map((it) => it.pid)],
+        makes: [saleId], uses: [cart.customerId, old && old.id, cart.orderId, ...lines.map((it) => it.pid)], lineIds: saleId,
         label: 'মেমো ' + dn(no) + ' · ' + tk(total),
       });
     }
@@ -1308,7 +1309,7 @@ function ProductDetail({ pid }) {
 }
 
 function ProductForm({ pid }) {
-  const { db, update, back, say } = useApp();
+  const { db, update, back, say, online } = useApp();
   const ex = pid ? pById(db, pid) : null;
   const [f, setF] = useState(() => (ex ? clone(ex) : { id: null, name: '', catId: null, type: 'trade', cost: 0, ws: 0, min: 0, lowAt: 5, warranty: null, icon: 'box', serial: false, bom: [], tags: [], hasVar: false, variants: [] }));
   const [rows, setRows] = useState(() => (ex ? ex.variants.map((v) => ({ id: v.id, name: v.name, sku: v.sku, stock: v.stock, open: 0 })) : [{ id: null, name: '', sku: '', stock: 0, open: 0 }]));
@@ -1322,7 +1323,14 @@ function ProductForm({ pid }) {
     if (!f.name.trim()) { say('মালের নাম দিন'); return; }
     if (f.type === 'assembled' && !f.bom.length) { say('কোন কোন যন্ত্রাংশ লাগে বাছুন'); return; }
     if (f.hasVar && rows.some((r) => !r.name.trim())) { say('প্রতিটি ধরনের নাম দিন (যেমন: কালো, নীল)'); return; }
-    if (lossOk !== true && f.type !== 'part' && f.type !== 'assembled' && (f.ws < f.cost || f.min < f.cost)) { setAskLoss(true); return; }
+    if (lossOk !== true && lossOk !== 'deleted' && f.type !== 'part' && f.type !== 'assembled' && (f.ws < f.cost || f.min < f.cost)) { setAskLoss(true); return; }
+    // server mode: a removed variant is deleted on the server first (online only, decision 18)
+    const left = ex ? ex.variants.filter((v) => rows.some((r) => r.id === v.id) || v.stock > 0) : [];
+    const gone = ex ? ex.variants.filter((v) => !(f.hasVar ? left : left.slice(0, 1)).includes(v)) : [];
+    if (SERVER && gone.length && lossOk !== 'deleted') {
+      online(async () => { for (const v of gone) await api('/products/' + ex.id + '/variants/' + v.id, { method: 'DELETE' }); }, () => save('deleted'));
+      return;
+    }
     const qk = uuid(); const nid = uid('p');
     update((d) => {
       const top = f.catId ? kById(d, catTop(d, f.catId)) : null;
@@ -2444,8 +2452,10 @@ function OrderNew() {
     if (!c) { setPick(true); return; }
     if (!count) { say('কোন মাল কয়টি লাগবে দিন'); return; }
     if (short.length && !ack) { setWarn(true); return; }
-    const no = db.settings.orderNo;
-    update((d) => { d.settings.orderNo += 1; d.orders.push({ id: uid('o'), no, date: today(), customerId: cid, staff: user, status: 'request', note: note.trim(), items: chosen.map((x) => ({ pid: x.e.p.id, vid: x.e.v.id, qty: x.v, price: x.e.p.ws })), log: [{ t: today(), text: 'অর্ডার নিলেন ' + user + (short.length ? ' (স্টক কম দেখে)' : '') }], billNo: null }); });
+    const no = db.settings.orderNo; const oid = uid('o');
+    if (SERVER) enqueue({ path: '/orders', makes: [oid], uses: [cid, ...chosen.map((x) => x.e.p.id)], label: 'অর্ডার · ' + ((cById(db, cid) || {}).name || ''),
+      body: { id: oid, customer_id: cid, lines: chosen.map((x) => ({ product_id: x.e.p.id, variant_id: x.e.v.id, qty: x.v })), ...(note.trim() ? { note: note.trim() } : {}), business_date: today() } });
+    update((d) => { d.settings.orderNo += 1; d.orders.push({ id: oid, no, date: today(), customerId: cid, staff: user, status: 'request', note: note.trim(), items: chosen.map((x) => ({ pid: x.e.p.id, vid: x.e.v.id, qty: x.v, price: x.e.p.ws })), log: [{ t: today(), text: 'অর্ডার নিলেন ' + user + (short.length ? ' (স্টক কম দেখে)' : '') }], billNo: null }); });
     say('অর্ডার ' + dn(no) + ' রাখা হলো — দোকানে বিল হবে'); back();
   };
   return (
@@ -2515,7 +2525,7 @@ function OrderDetail({ oid }) {
     setCart({ items: o.items.filter((i) => ed[k(i)].qty > 0).map((i) => ({ key: k(i), pid: i.pid, vid: i.vid, variant: 'new', name: nm(i), qty: ed[k(i)].qty, price: ed[k(i)].price, touched: true, quick: false, max: ed[k(i)].qty })), customerId: o.customerId, orderId: o.id, pay: 'credit', cashIn: 0, note: note.trim(), changeText });
     go('checkout');
   };
-  const cancel = () => { update((d) => { const x = d.orders.find((y) => y.id === oid); x.status = 'cancelled'; x.log.push({ t: today(), text: 'বাতিল করলেন ' + user }); }); say('বাতিল হলো'); };
+  const cancel = () => { if (SERVER) enqueue({ path: '/orders/' + oid + '/cancel', uses: [oid], label: 'অর্ডার বাতিল', body: {} }); update((d) => { const x = d.orders.find((y) => y.id === oid); x.status = 'cancelled'; x.log.push({ t: today(), text: 'বাতিল করলেন ' + user }); }); say('বাতিল হলো'); };
   const [cls, st] = ORDER_STATUS[o.status];
   return (
     <>
@@ -2753,7 +2763,7 @@ const supBody = (s) => ({ name: s.name, phone: s.phone || null, address: s.addre
 function qSupplier(key, before, s) {
   if (!SERVER) return;
   let body;
-  if (!before) body = { id: s.id, ...supBody(s), business_date: today() };
+  if (!before) body = { id: s.id, ...supBody(s), ...(s.openingDue > 0 ? { opening_due_amount: s.openingDue } : {}), business_date: today() };
   else { body = diff(supBody(before), supBody(s)); if (!Object.keys(body).length) return; }
   enqueue({ key, method: before ? 'PATCH' : 'POST', path: '/suppliers' + (before ? '/' + s.id : ''), body, makes: before ? [] : [s.id], uses: [before && s.id],
     label: (before ? 'সাপ্লায়ার বদল · ' : 'নতুন সাপ্লায়ার · ') + s.name });
@@ -3532,8 +3542,24 @@ function PermSwitches({ value, onChange, base }) {
     </div>
   );
 }
+// ---------- server mode: staff + roles (step 2g-3, online only) ----------
+const roleIdOf = (db, r) => (r === 'owner' ? db.settings.ownerRoleId : r);
+async function staffCall(db, v) {
+  const old = v.id && db.staff.find((u) => u.id === v.id);
+  if (!old) return api('/staff', { method: 'POST', body: { name: v.name, phone: v.phone, pin: v.pin, role_id: roleIdOf(db, v.role), overrides: v.overrides || {} } });
+  const body = diff({ name: old.name, phone: old.phone, role_id: roleIdOf(db, old.role), overrides: old.overrides || {} }, { name: v.name, phone: v.phone, role_id: roleIdOf(db, v.role), overrides: v.overrides || {} });
+  if (Object.keys(body).length) await api('/staff/' + v.id, { method: 'PATCH', body });
+  if (v.pin && v.pin !== old.pin) await api('/staff/' + v.id + '/reset-pin', { method: 'POST', body: { pin: v.pin } });
+  return old;
+}
+async function roleCall(db, init, name, perms) {
+  if (!init) { const r = await api('/roles', { method: 'POST', body: { name } }); await api('/roles/' + r.id, { method: 'PATCH', body: { permissions: perms } }); return r; }
+  const body = diff({ name: init.name, permissions: init.perms }, { name, permissions: perms });
+  return Object.keys(body).length ? api('/roles/' + init.id, { method: 'PATCH', body }) : init;
+}
+
 function Staffs() {
-  const { db, update, say, me } = useApp();
+  const { db, update, say, me, online } = useApp();
   const [tab, setTab] = useState('staff'); const [edit, setEdit] = useState(null); const [role, setRole] = useState(null);
   const roleName = (id) => (db.roles.find((r) => r.id === id) || {}).name || '—';
   return (
@@ -3570,24 +3596,25 @@ function Staffs() {
       {edit && <StaffForm init={edit.id ? edit : null} onClose={() => setEdit(null)} onSave={(v) => {
         const clash = db.staff.find((u) => u.id !== v.id && u.phone.replace(/\D/g, '') === v.phone.replace(/\D/g, ''));
         if (clash) { say('এই নম্বরে আগেই ' + clash.name + ' আছে'); return; }
-        update((d) => {
+        online(() => staffCall(db, v), (res) => { update((d) => {
           if (v.id) {
             const x = d.staff.find((u) => u.id === v.id); const ch = [];
             if (x.name !== v.name) ch.push('নাম'); if (x.phone !== v.phone) ch.push('মোবাইল');
             if (x.pin !== v.pin) ch.push('নতুন পিন দেওয়া হলো');
             if (x.role !== v.role) ch.push('রোল › ' + (d.roles.find((r) => r.id === v.role) || {}).name);
             if (JSON.stringify(x.overrides || {}) !== JSON.stringify(v.overrides || {})) ch.push('আলাদা অনুমতি বদলালো');
-            Object.assign(x, v); if (ch.length) logTo(x, ch.join(', '));
-          } else { const x = { ...v, id: uid('u'), active: true, log: [] }; logTo(x, 'নতুন স্টাফ যোগ হলো · ' + (d.roles.find((r) => r.id === v.role) || {}).name); d.staff.push(x); }
+            Object.assign(x, SERVER && !v.pin ? { ...v, pin: x.pin } : v); if (ch.length) logTo(x, ch.join(', '));
+          } else { const x = { ...v, id: (res && res.id) || uid('u'), active: true, log: [] }; logTo(x, 'নতুন স্টাফ যোগ হলো · ' + (d.roles.find((r) => r.id === v.role) || {}).name); d.staff.push(x); }
         });
-        say(v.id ? 'রাখা হলো' : v.name + ' যোগ হলো — নম্বর আর পিন জানিয়ে দিন'); setEdit(null);
+        say(v.id ? 'রাখা হলো' : v.name + ' যোগ হলো — নম্বর আর পিন জানিয়ে দিন'); setEdit(null); });
       }} />}
       {role && <RoleForm init={role.id ? role : null} onClose={() => setRole(null)} />}
     </>
   );
 }
 function StaffForm({ init, onClose, onSave }) {
-  const { db, say, me, update } = useApp();
+  const { db, say, me, update, online } = useApp();
+  const keepPin = SERVER && init; // the server never sends PINs: empty = keep the old one
   const [f, setF] = useState(() => (init ? { ...init, overrides: { ...(init.overrides || {}) } } : { name: '', phone: '', pin: '', role: db.roles.find((r) => !r.locked).id, overrides: {} }));
   const [ex, setEx] = useState(Object.keys(f.overrides).length > 0);
   const self = init && init.id === me.id;
@@ -3599,16 +3626,16 @@ function StaffForm({ init, onClose, onSave }) {
   const save = () => {
     if (!f.name.trim()) { say('নাম দিন'); return; }
     if ((f.phone || '').replace(/\D/g, '').length < 11) { say('১১ সংখ্যার মোবাইল নম্বর দিন'); return; }
-    if (!/^\d{4}$/.test(en(f.pin))) { say('৪ সংখ্যার পিন দিন'); return; }
+    if (!(keepPin && !f.pin) && !/^\d{4}$/.test(en(f.pin))) { say('৪ সংখ্যার পিন দিন'); return; }
     onSave({ ...f, name: f.name.trim(), pin: en(f.pin), overrides: r.locked ? {} : f.overrides });
   };
-  const setActive = (on) => { update((d) => { const x = d.staff.find((u) => u.id === init.id); x.active = on; logTo(x, on ? 'আবার চালু করা হলো' : 'বন্ধ করা হলো'); }); say(on ? init.name + ' আবার চালু' : init.name + ' বন্ধ — আগের সব হিসাব থাকবে'); onClose(); };
+  const setActive = (on) => online(() => api('/staff/' + init.id, { method: 'PATCH', body: { active: on } }), () => { update((d) => { const x = d.staff.find((u) => u.id === init.id); x.active = on; logTo(x, on ? 'আবার চালু করা হলো' : 'বন্ধ করা হলো'); }); say(on ? init.name + ' আবার চালু' : init.name + ' বন্ধ — আগের সব হিসাব থাকবে'); onClose(); });
   return (
     <Sheet title={init ? init.name : 'নতুন স্টাফ'} onClose={onClose}>
       <div className="stack">
         <label className="lbl">নাম<input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="রাশেদ" /></label>
         <label className="lbl">মোবাইল নম্বর (লগইনের জন্য)<input className="input" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="01XXX-XXXXXX" /></label>
-        <label className="lbl">৪ সংখ্যার পিন<input className="input" inputMode="numeric" maxLength={4} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/[^0-9০-৯]/g, '') })} placeholder="যেমন ৪৮২৯" style={{ letterSpacing: 6, fontSize: 20 }} /></label>
+        <label className="lbl">৪ সংখ্যার পিন<input className="input" inputMode="numeric" maxLength={4} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/[^0-9০-৯]/g, '') })} placeholder={keepPin ? 'খালি রাখলে আগের পিন' : 'যেমন ৪৮২৯'} style={{ letterSpacing: 6, fontSize: 20 }} /></label>
         <div className="tiny muted">পিন আপনি ঠিক করবেন, স্টাফ বদলাতে পারবে না। ভুলে গেলে এখান থেকে নতুন পিন দিন।</div>
         {!isOwnerAcc && !self && <div className="lbl">রোল<div className="chips" style={{ flexWrap: 'wrap' }}>{db.roles.map((x) => <button key={x.id} className={f.role === x.id ? 'on' : ''} onClick={() => setF({ ...f, role: x.id, overrides: {} })}>{x.name}</button>)}</div></div>}
         {(isOwnerAcc || self) && <div className="small muted">রোল: <b>{(db.roles.find((x) => x.id === f.role) || {}).name}</b></div>}
@@ -3627,23 +3654,23 @@ function StaffForm({ init, onClose, onSave }) {
   );
 }
 function RoleForm({ init, onClose }) {
-  const { db, update, say } = useApp();
+  const { db, update, say, online } = useApp();
   const [name, setName] = useState(init ? init.name : ''); const [perms, setPerms] = useState(new Set(init ? init.perms : ['sell']));
   if (init && init.locked) return <Sheet title={init.name} onClose={onClose}><div className="stack"><div className="muted">মালিকের সব অনুমতি থাকে — এটা বদলানো বা মোছা যায় না।</div><button className="btn btn-pri btn-full" onClick={onClose}>ঠিক আছে</button></div></Sheet>;
   const used = init ? db.staff.filter((u) => u.role === init.id).length : 0;
   const save = () => {
     if (!name.trim()) { say('রোলের নাম দিন'); return; }
-    update((d) => {
+    online(() => roleCall(db, init, name.trim(), [...perms]), (res) => { update((d) => {
       if (init) {
         const r = d.roles.find((x) => x.id === init.id); const on = [...perms].filter((k) => !r.perms.includes(k)).length; const off = r.perms.filter((k) => !perms.has(k)).length;
         if (r.name !== name.trim()) logTo(r, 'নাম ' + r.name + ' › ' + name.trim());
         if (on || off) logTo(r, 'অনুমতি বদলালো: ' + (on ? bn(on) + 'টি চালু' : '') + (on && off ? ', ' : '') + (off ? bn(off) + 'টি বন্ধ' : ''));
         r.name = name.trim(); r.perms = [...perms];
-      } else { const r = { id: uid('r'), name: name.trim(), perms: [...perms], log: [] }; logTo(r, 'নতুন রোল তৈরি হলো · ' + bn(perms.size) + 'টি অনুমতি'); d.roles.push(r); }
+      } else { const r = { id: (res && res.id) || uid('r'), name: name.trim(), perms: [...perms], log: [] }; logTo(r, 'নতুন রোল তৈরি হলো · ' + bn(perms.size) + 'টি অনুমতি'); d.roles.push(r); }
     });
-    say(init ? 'রোল রাখা হলো' : name.trim() + ' রোল তৈরি হলো'); onClose();
+    say(init ? 'রোল রাখা হলো' : name.trim() + ' রোল তৈরি হলো'); onClose(); });
   };
-  const del = () => { if (used) { say('এই রোলে ' + bn(used) + ' জন আছে — আগে তাদের রোল বদলান'); return; } update((d) => { d.roles = d.roles.filter((x) => x.id !== init.id); }); say('রোল মুছে গেল'); onClose(); };
+  const del = () => { if (used) { say('এই রোলে ' + bn(used) + ' জন আছে — আগে তাদের রোল বদলান'); return; } online(() => api('/roles/' + init.id, { method: 'DELETE' }), () => { update((d) => { d.roles = d.roles.filter((x) => x.id !== init.id); }); say('রোল মুছে গেল'); onClose(); }); };
   return (
     <Sheet title={init ? 'রোল বদলান' : 'নতুন রোল'} onClose={onClose}>
       <div className="stack">
@@ -3671,7 +3698,7 @@ function readSmallPhoto(file, done) {
 
 // Owner: memos waiting to go, trips on the way, closed trips.
 function Deliveries({ tab: initTab }) {
-  const { db, update, go, say, user } = useApp();
+  const { db, update, go, say, user, online } = useApp();
   const [tab, setTab] = useState(initTab || 'wait');
   const [sel, setSel] = useState({}); const [who, setWho] = useState(null); const [when, setWhen] = useState(0);
   const waiting = live(db).filter((x) => isDel(x) && x.delivery.status === 'pending');
@@ -3683,12 +3710,13 @@ function Deliveries({ tab: initTab }) {
   const start = () => {
     if (!chosen.length) { say('কোন মেমো যাবে বাছুন'); return; }
     const u = people.find((x) => x.id === who); if (!u) { say('কে নিয়ে যাবে বাছুন'); return; }
-    update((d) => {
-      const no = (d.trips || []).length + 1; const id = uid('t'); const date = dayISO(when);
+    const id = uid('t');
+    online(() => api('/trips', { method: 'POST', body: { id, person_staff_id: u.id, sale_ids: chosen.map((x) => x.id), trip_date: dayISO(when) } }), (res) => { update((d) => {
+      const no = (res && res.number) || (d.trips || []).length + 1; const date = dayISO(when);
       d.trips = d.trips || []; d.trips.push({ id, no, date, personId: u.id, person: u.name, by: user, at: stamp(), memoNos: chosen.map((x) => x.no), status: 'open', pickups: [], notes: [] });
       chosen.forEach((x) => { const m = d.sales.find((y) => y.no === x.no); m.delivery.status = 'onway'; m.delivery.tripId = id; m.delivery.log.push({ t: stamp(), by: user, text: 'ট্রিপে দিলেন · ' + u.name + (when ? ' · কাল' : '') }); });
     });
-    setSel({}); say(u.name + 'কে ' + bn(chosen.length) + 'টি মেমো দেওয়া হলো'); setTab('way');
+    setSel({}); say(u.name + 'কে ' + bn(chosen.length) + 'টি মেমো দেওয়া হলো'); setTab('way'); });
   };
   const items = (x) => x.items.reduce((a, i) => a + i.qty, 0);
   return (
@@ -3787,6 +3815,8 @@ function PickupSheet({ tripId, onClose }) {
   if (pp) return <ProductPicker title="কোন মাল?" filter={(x) => x.type !== 'part'} onClose={() => setPp(false)} onPick={(x) => { setP(x); setPp(false); }} />;
   const save = () => {
     if (!c || !p) { say('দোকান আর মাল বাছুন'); return; }
+    if (SERVER) enqueue({ path: '/trips/' + tripId + '/pickups', uses: [tripId, c.id, p.id], label: 'দোকান থেকে আনা · ' + c.name + ' · ' + p.name,
+      body: { id: uuid(), customer_id: c.id, product_id: p.id, variant_id: p.variants[0].id, qty, reason: why, ...(note.trim() ? { note: note.trim() } : {}), business_date: today() } });
     update((d) => { d.trips.find((t) => t.id === tripId).pickups.push({ customerId: c.id, pid: p.id, qty, reason: why, note: note.trim(), by: user, at: stamp(), done: false }); });
     say('লেখা হলো — মালিক ট্রিপ বন্ধের সময় ঠিক করবেন'); onClose();
   };
@@ -3806,6 +3836,25 @@ function PickupSheet({ tripId, onClose }) {
 }
 
 // At the shop: one page. Can't edit or cancel the memo — only what really happened.
+// ---------- server mode: trips (step 2d-2). Deliveries + pickups are queued; trip make / close are online only. ----------
+const SHORT_CODE = { 'নেয়নি': 'not_taken', 'ভাঙা': 'broken', 'ভুল মাল': 'wrong_item', 'কম গেছে': 'short_sent' };
+function qDeliver(s, extra) {
+  enqueue({ path: '/trips/' + s.delivery.tripId + '/deliveries', uses: [s.id, s.delivery.tripId], label: 'ডেলিভারি · মেমো ' + dn(s.no),
+    body: { id: uuid(), sale_id: s.id, business_date: today(), ...extra } });
+}
+// lost trip goods: the phone's shortfall returns -> the server's (same memo, product, variant, qty)
+async function lostIds(db, fresh, tripId, lostKeys) {
+  if (!lostKeys.length) return [];
+  const n = await fresh(); const out = [];
+  lostKeys.forEach((k) => {
+    const r = db.returns.find((x) => x.id === k); const s = r && db.sales.find((x) => x.no === r.saleNo); const sn = s && (n.sales.find((x) => x.id === s.id) || {}).no;
+    const hit = n.returns.find((x) => x.tripId === tripId && x.saleNo === sn && x.pid === r.pid && (x.vid || null) === (r.vid || null) && x.qty === r.qty && !out.includes(x.id));
+    if (!hit) throw new Error('ফেরত মাল সার্ভারে মিলছে না — একটু পরে আবার চেষ্টা করুন');
+    out.push(hit.id);
+  });
+  return out;
+}
+
 function Deliver({ no }) {
   const { db, update, say, back, user, me, owner } = useApp();
   const s = saleByNo(db, no);
@@ -3825,6 +3874,9 @@ function Deliver({ no }) {
     if (overPaid > 0 && !refund) { say('বেশি দেওয়া ' + tk(overPaid) + ' — কী হলো বাছুন'); return; }
     const short = s.items.map((i, k) => i.qty - got[k]);
     const all0 = got.every((g) => g === 0);
+    if (SERVER) qDeliver(s, { lines: s.items.map((i, k) => ({ sale_line_id: i.lineId || s.id + '#L' + k, got_qty: got[k], ...(short[k] > 0 ? { reason: SHORT_CODE[why[k]] || 'not_taken' } : {}) })),
+      ...(rcv.trim() ? { receiver_name: rcv.trim() } : {}), ...(dispute ? { dispute: true, dispute_note: note.trim() } : {}), ...(overPaid > 0 ? { overpaid_choice: refund } : {}),
+      payments: pays.map((x) => (isCash(x) ? { account_id: null, amount: x.amount } : { account_id: x.acc, amount: x.amount, ...(x.trx ? { trx_id: x.trx } : {}), ...(x.sent ? { sent_amount: x.sent } : {}) })) });
     update((d) => {
       const m = d.sales.find((x) => x.no === no); const tr = d.trips.find((x) => x.id === m.delivery.tripId);
       m.delivery.got = got.slice(); m.delivery.status = all0 ? 'returned' : short.some((q) => q > 0) ? 'partial' : 'delivered';
@@ -3844,6 +3896,7 @@ function Deliver({ no }) {
     say(all0 ? 'লেখা হলো — মাল ফেরত আনবেন' : 'পৌঁছে দেওয়া হলো'); back();
   };
   const closedShop = (days) => {
+    if (SERVER) qDeliver(s, { shop_closed: days === 1 ? 'tomorrow' : 'later' });
     update((d) => {
       const m = d.sales.find((x) => x.no === no); const tr = d.trips.find((x) => x.id === m.delivery.tripId);
       m.delivery.status = 'pending'; m.delivery.tripId = null; tr.notes.push({ no, text: 'দোকান বন্ধ — মাল ফেরত আনলাম', by: user, at: stamp() });
@@ -3945,7 +3998,7 @@ function Handover({ id }) {
 
 // Owner: match cash, goods and pickups, then close. Shortages are written against the person.
 function TripClose({ id }) {
-  const { db, update, say, go, user } = useApp();
+  const { db, update, say, go, user, online } = useApp();
   const t = (db.trips || []).find((x) => x.id === id);
   const h = t ? tripSummary(db, t) : null;
   const [ok, setOk] = useState(() => (h ? Object.fromEntries(h.goods.map((g) => [g.key, true])) : {}));
@@ -3964,7 +4017,9 @@ function TripClose({ id }) {
   const lost = h.goods.filter((g) => !ok[g.key]);
   const close = () => {
     if (pending.length) { say(bn(pending.length) + 'টি মেমোর ডেলিভারি এখনো লেখা হয়নি'); return; }
-    update((d) => {
+    const own = h.own.length ? { own_account_action: { cash: 'cashed', kept: 'kept', none: 'missing' }[ownWhat], ...(ownWhat === 'cash' ? { cashout_charge_amount: charge } : {}) } : {};
+    online(async (fresh) => api('/trips/' + id + '/close', { method: 'POST', body: { id: uuid(), business_date: today(), ...(h.cash > 0 ? { counted_amount: counted } : {}),
+      ...(ownPocket ? { repaid_staff: repay } : {}), ...own, goods_missing: await lostIds(db, fresh, id, lost.map((g) => g.key)) } }), () => { update((d) => {
       const tr = d.trips.find((x) => x.id === id);
       d.returns.filter((r) => r.tripId === id && r.outcome === 'transit').forEach((r) => {
         transitMove(d, r.pid, r.vid, r.qty, ok[r.id] ? 'back' : 'lost', 'মেমো ' + r.saleNo + (ok[r.id] ? '' : ' · ' + t.person));
@@ -3984,7 +4039,7 @@ function TripClose({ id }) {
       if (u && ownPocket) logTo(u, repay ? 'ট্রিপ ' + dn(tr.no) + ': নিজের পকেট থেকে দেওয়া ' + tk(ownPocket) + ' — মালিক ফেরত দিলেন' : 'ট্রিপ ' + dn(tr.no) + ': দোকান দেবে ' + tk(ownPocket));
       if (u && (shortCash > 0 || tr.shortGoods)) logTo(u, 'ট্রিপ ' + dn(tr.no) + ' এ কম: ' + (shortCash ? tk(shortCash) + ' টাকা' : '') + (shortCash && tr.shortGoods ? ', ' : '') + (tr.shortGoods ? bn(tr.shortGoods) + 'টি মাল' : ''));
     });
-    say('ট্রিপ বন্ধ হলো — টাকা দোকানের ক্যাশে যোগ হলো'); go('deliveries', { tab: 'done' });
+    say('ট্রিপ বন্ধ হলো — টাকা দোকানের ক্যাশে যোগ হলো'); go('deliveries', { tab: 'done' }); });
   };
   let secNo = 0; const N = () => (secNo += 1);
   const Sec = ({ n, t: title, right }) => <div className="sec" style={{ display: 'flex', justifyContent: 'space-between' }}><span>{bn(n)}. {title}</span><span style={{ color: 'var(--ink)' }}>{right}</span></div>;
@@ -4141,8 +4196,22 @@ export function applyImport(d, type, checked, dupMode, user) {
   (d.imports = d.imports || []).push({ t: stamp(), by: user, type, ...res });
   return res;
 }
+// ---------- server mode: Excel import (step 2g-4, online only). The server reads the same text cells and checks them again. ----------
+const IMP_COL = { name: 'name', cost: 'cost', ws: 'ws_price', min: 'min_price', stock: 'stock_qty', cat: 'category', tags: 'tags', warranty: 'warranty', type: 'type', lowAt: 'low_at',
+  phone: 'phone', wa: 'whatsapp', kind: 'kind', lineName: 'line', address: 'address', limit: 'credit_limit_amount', due: 'opening_due_amount' };
+const impRow = (x) => { const o = { row_no: x.line }; Object.entries(x.raw).forEach(([k, v]) => { const c = IMP_COL[k]; if (c && v != null && String(v).trim() !== '') o[c] = String(v).trim(); }); return o; };
+async function importCall(type, dupMode, rows) {
+  const send = rows.filter((x) => x.status !== 'error'); const sum = { added: 0, updated: 0, skipped: 0, stockRows: 0, newCats: 0, newLines: 0, refused: [] };
+  for (let i = 0; i < send.length; i += 1000) { // backend IMPORT_MAX_ROWS
+    const r = await api('/imports', { method: 'POST', body: { id: uuid(), type, dup_mode: dupMode, rows: send.slice(i, i + 1000).map(impRow), business_date: today() } });
+    sum.added += r.added; sum.updated += r.updated; sum.skipped += r.skipped; sum.stockRows += r.stock_rows || 0; sum.newCats += r.new_categories || 0; sum.newLines += r.new_lines || 0;
+    (r.rows || []).filter((y) => y.status === 'skipped').forEach((y) => sum.refused.push(y));
+  }
+  return sum;
+}
+
 function Imports() {
-  const { db, update, say, user, go } = useApp();
+  const { db, update, say, user, go, online } = useApp();
   const [type, setType] = useState(null); const [rows, setRows] = useState(null); const [fileName, setFileName] = useState('');
   const [tab, setTab] = useState('error'); const [dupMode, setDupMode] = useState('skip'); const [result, setResult] = useState(null); const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
@@ -4160,9 +4229,20 @@ function Imports() {
     setBusy(false);
   };
   const doImport = () => {
+    const skippedRows = rows.filter((x) => x.status === 'error' || (x.status === 'dup' && dupMode !== 'update'));
+    if (SERVER) {
+      setBusy(true);
+      online(() => importCall(type, dupMode, rows), (r) => {
+        // rows the server skipped too (e.g. already there): add them to the list with the server's reason
+        const more = r.refused.map((y) => rows.find((x) => x.line === y.row_no)).filter((x) => x && !skippedRows.includes(x))
+          .map((x) => ({ ...x, errors: r.refused.find((y) => y.row_no === x.line).reasons || [] }));
+        setResult({ ...r, skipped: skippedRows.length + more.length, skippedRows: [...skippedRows, ...more] });
+      }).finally(() => setBusy(false));
+      return;
+    }
     let res = null;
     update((d) => { res = applyImport(d, type, rows, dupMode, user); });
-    setResult({ ...res, skippedRows: rows.filter((x) => x.status === 'error' || (x.status === 'dup' && dupMode !== 'update')) });
+    setResult({ ...res, skippedRows });
   };
   const back = () => (rows || result ? reset() : setType(null));
   const cnt = (st) => (rows || []).filter((x) => x.status === st).length;

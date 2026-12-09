@@ -78,8 +78,13 @@ export function toDb(m, info, prevDb) {
   const last = (info.device && info.device.last_numbers) || {};
   const same = !!(prevDb && prevDb.settings && prevDb.settings.shopId === info.shop.id);
   const prev = same ? prevDb.settings : {};
-  const nextNo = (k, local) => Math.max(Math.max(num(last[k]), FLOOR[k] || 0) + 1, num(prev[local]));
-  const lastNo = (k, local) => Math.max(num(last[k]), num(prev[local])); // sku / barcode / job keep the last used
+  // also this device's numbers the server already used after login (e.g. SKUs an online Excel import made)
+  const dev = (info.device && info.device.code) || 'A';
+  const SEEN = { memo: ['sales', 'number'], order: ['orders', 'number'], grn: ['grns', 'number'], sku: ['product_variants', 'sku'] };
+  const seen = (k) => { const [t, f] = SEEN[k] || []; return Math.max(0, ...Object.values((t && m.tables[t]) || {}).map((r) => String(r[f] || ''))
+    .filter((x) => x.startsWith(dev + '-')).map((x) => parseInt(x.slice(dev.length + 1), 10)).filter(Number.isFinite)); };
+  const nextNo = (k, local) => Math.max(Math.max(num(last[k]), seen(k), FLOOR[k] || 0) + 1, num(prev[local]));
+  const lastNo = (k, local) => Math.max(num(last[k]), seen(k), num(prev[local])); // sku / barcode / job keep the last used
 
   const s = live('shop_settings')[0] || {};
   const bl = s.barcode_label || {};
@@ -89,7 +94,7 @@ export function toDb(m, info, prevDb) {
     online: false, pending: 0, printer: String(s.printer_width || 58), trxRequired: s.trx_required !== false,
     memoNo: nextNo('memo', 'memoNo'), orderNo: nextNo('order', 'orderNo'), grnNo: nextNo('grn', 'grnNo'),
     skuNo: lastNo('sku', 'skuNo'), bcNo: lastNo('barcode', 'bcNo'), jobNo: lastNo('job', 'jobNo'),
-    payAccounts,
+    payAccounts, ownerRoleId: [...ownerIds][0] || null,
     barcode: { on: !!bl.on, size: bl.size || '38x25', showPrice: bl.show_price !== false, showShop: bl.show_shop !== false, afterGrn: bl.after_grn !== false },
   };
 
