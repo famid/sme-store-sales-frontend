@@ -1189,6 +1189,7 @@ function ProductDetail({ pid }) {
   const rate = sold ? Math.round((rep / sold) * 1000) / 10 : 0;
   const bc = db.settings.barcode.on;
   const savePrice = () => {
+    qPrice(p, ws, mn);
     update((d) => { const x = pById(d, pid);
       if (x.ws !== ws) { d.priceLog.push({ date: today(), pid, field: 'ws', from: x.ws, to: ws, by: user, logged: true }); logTo(x, 'পাইকারি দাম ' + tk(x.ws) + ' › ' + tk(ws)); }
       if (x.min !== mn) { d.priceLog.push({ date: today(), pid, field: 'min', from: x.min, to: mn, by: user, logged: true }); logTo(x, 'কমপক্ষে দাম ' + tk(x.min) + ' › ' + tk(mn)); }
@@ -1547,7 +1548,7 @@ function SupplierDetail({ sid }) {
         <div className="tiny muted">GRN-এ চাপ দিলে কোন মাল এসেছিল দেখাবে।</div>
         <History src={{ k: 'supplier', id: sid }} title="সাপ্লায়ারের তথ্যে কে কী করলো" />
       </div>
-      {pay && <Keypad title={s.name + ' কে দিলাম'} hint={'পাওনা ' + tk(due)} value={0} onClose={() => setPay(false)} onDone={(n) => { if (n > 0) { update((d) => d.supplierPayments.push({ id: uid(), date: today(), supplierId: sid, amount: n, by: user, byId: me.id, at: stamp() })); say(tk(n) + ' দেওয়া লেখা হলো'); } setPay(false); }} />}
+      {pay && <Keypad title={s.name + ' কে দিলাম'} hint={'পাওনা ' + tk(due)} value={0} onClose={() => setPay(false)} onDone={(n) => { if (n > 0) { const spId = uid(); qSupplierPay(spId, sid, n, null, s.name); update((d) => d.supplierPayments.push({ id: spId, date: today(), supplierId: sid, amount: n, by: user, byId: me.id, at: stamp() })); say(tk(n) + ' দেওয়া লেখা হলো'); } setPay(false); }} />}
       {edit && <SupplierForm init={{ name: s.name, phone: s.phone }} onClose={() => setEdit(false)} onSave={(v) => { const qk = uuid(); update((d) => { const x = sById(d, sid); const old = clone(x); const ch = []; if (x.name !== v.name) ch.push('নাম'); if (x.phone !== v.phone) ch.push('মোবাইল'); x.name = v.name; x.phone = v.phone; if (ch.length) logTo(x, 'বদলালেন: ' + ch.join(', ')); qSupplier(qk, old, x); }); say('বদলানো হলো'); setEdit(false); }} />}
     </>
   );
@@ -1569,21 +1570,24 @@ function Purchase({ pid: initPid, sid: initSid }) {
     if (!s) { say('সাপ্লায়ার বাছুন'); setPickS(true); return; }
     const ok = lines.filter((l) => l.qty > 0 && l.cost > 0);
     if (!ok.length) { say('মাল, সংখ্যা আর দাম দিন'); return; }
-    const no = db.settings.grnNo;
+    const no = db.settings.grnNo; const gid = uid();
+    if (SERVER) enqueue({ path: '/grns', makes: [gid], uses: [sid, ...ok.map((l) => l.pid)], label: 'GRN ' + dn(no) + ' · ' + s.name + ' · ' + tk(total),
+      body: { id: gid, number: deviceCode(db) + '-' + no, business_date: today(), supplier_id: sid, ...(challan.trim() ? { challan_no: challan.trim() } : {}),
+        lines: ok.map((l) => ({ product_id: l.pid, variant_id: l.vid || pById(db, l.pid).variants[0].id, qty: l.qty, purchase_price: l.cost })), paid_amount: Math.min(paid, total) } });
     const prices = []; const seen = new Set();
     ok.forEach((l) => { const p = pById(db, l.pid); if (!seen.has(p.id) && l.cost !== p.lastCost && p.type !== 'part') { seen.add(p.id); const diff = r2(l.cost - p.lastCost); prices.push({ pid: p.id, name: p.name, oldCost: p.lastCost, newCost: l.cost, oldWs: p.ws, oldMin: p.min, ws: r2(p.ws + diff), min: r2(p.min + diff) }); } });
     update((d) => {
       d.settings.grnNo += 1;
       ok.forEach((l) => { stockIn(d, l.pid, l.vid, l.qty, l.cost, 'grn', 'GRN ' + no); pById(d, l.pid).lastCost = l.cost; });
-      d.grns.push({ id: uid(), no, date: today(), supplierId: sid, challan: challan.trim(), items: ok.map((l) => ({ pid: l.pid, vid: l.vid, qty: l.qty, cost: l.cost })), paid: Math.min(paid, total), by: user, byId: me.id, at: stamp() });
+      d.grns.push({ id: gid, no, date: today(), supplierId: sid, challan: challan.trim(), items: ok.map((l) => ({ pid: l.pid, vid: l.vid, qty: l.qty, cost: l.cost })), paid: Math.min(paid, total), by: user, byId: me.id, at: stamp() });
       d.recentSuppliers = [sid, ...d.recentSuppliers.filter((x) => x !== sid)].slice(0, 5);
     });
     say('GRN ' + dn(no) + ': ' + bn(ok.length) + 'টি মাল স্টকে উঠলো');
     const cfg = db.settings.barcode;
     const labels = cfg.on && cfg.afterGrn ? ok.map((l) => ({ pid: l.pid, vid: l.vid, qty: l.qty })) : [];
-    if (prices.length || labels.length) setAfter({ prices, labels }); else back();
+    if (prices.length || labels.length) setAfter({ prices, labels, gid }); else back();
   };
-  if (after && after.prices.length) return <PriceSuggest rows={after.prices} onDone={() => (after.labels.length ? setAfter({ ...after, prices: [] }) : back())} />;
+  if (after && after.prices.length) return <PriceSuggest grnId={after.gid} rows={after.prices} onDone={() => (after.labels.length ? setAfter({ ...after, prices: [] }) : back())} />;
   if (after && after.labels.length) {
     const items = after.labels.map((x) => { const p = pById(db, x.pid); return { p, v: vOf(p, x.vid), qty: x.qty }; });
     return <><Header title="লেবেল প্রিন্ট করবেন?" /><LabelSheet title="নতুন মালের লেবেল" items={items} onClose={back} /></>;
@@ -1627,11 +1631,12 @@ function Purchase({ pid: initPid, sid: initSid }) {
   );
 }
 // After a GRN: suggest new selling prices when the purchase price changed. Never changes them on its own.
-function PriceSuggest({ rows: init, onDone }) {
+function PriceSuggest({ grnId, rows: init, onDone }) {
   const { update, say, user } = useApp();
   const [rows, setRows] = useState(init);
   const set = (i, patch) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const save = () => {
+    if (SERVER && grnId) enqueue({ path: '/grns/' + grnId + '/prices', uses: [grnId], label: 'মাল কেনার পর নতুন দাম', body: { prices: rows.map((r) => ({ product_id: r.pid, ws_price: r.ws, min_price: r.min })) } });
     update((d) => rows.forEach((r) => { const x = pById(d, r.pid);
       if (x.ws !== r.ws) { d.priceLog.push({ date: today(), pid: r.pid, field: 'ws', from: x.ws, to: r.ws, by: user, logged: true }); logTo(x, 'মাল কেনার পর পাইকারি দাম ' + tk(x.ws) + ' › ' + tk(r.ws)); }
       if (x.min !== r.min) { d.priceLog.push({ date: today(), pid: r.pid, field: 'min', from: x.min, to: r.min, by: user, logged: true }); logTo(x, 'মাল কেনার পর কমপক্ষে দাম ' + tk(x.min) + ' › ' + tk(r.min)); }
@@ -2000,6 +2005,18 @@ function LossWarn({ cost, ws, min }) {
   if (!cost || !low.length) return null;
   return <div className="warn"><Ic n="warn" s={18} />{low.join(' আর ')} দাম কেনা দাম {tk(cost)} এর নিচে — এই দামে বেচলে লস হবে।</div>;
 }
+// ---------- server mode: prices, GRN, supplier payments (step 2e-1, queued) ----------
+function qPrice(p, ws, mn) {
+  if (!SERVER) return;
+  const body = { ...(p.ws !== ws ? { ws_price: ws } : {}), ...(p.min !== mn ? { min_price: mn } : {}) };
+  if (Object.keys(body).length) enqueue({ method: 'PATCH', path: '/products/' + p.id, uses: [p.id], label: 'দাম বদল · ' + p.name, body });
+}
+function qSupplierPay(id, sid, amount, grnId, name) {
+  if (!SERVER) return;
+  enqueue({ path: '/supplier-payments', makes: [id], uses: [sid, grnId], label: 'সাপ্লায়ারকে দিলাম · ' + (name || '') + ' · ' + tk(amount),
+    body: { id, business_date: today(), supplier_id: sid, ...(grnId ? { grn_id: grnId } : {}), amount } });
+}
+
 function PriceFix({ p, onClose }) {
   const { update, say, user } = useApp();
   const [ws, setWs] = useState(p.ws); const [mn, setMn] = useState(p.min);
@@ -2008,7 +2025,7 @@ function PriceFix({ p, onClose }) {
       <div className="stack">
         <div className="grid2"><AmountField places={4} label="পাইকারি দাম" value={ws} onChange={setWs} /><AmountField places={4} label="কমপক্ষে খুচরা" value={mn} onChange={setMn} /></div>
         <LossWarn cost={p.cost} ws={ws} min={mn} />
-        <button className="btn btn-pri btn-full" onClick={() => { update((d) => { const x = pById(d, p.id);
+        <button className="btn btn-pri btn-full" onClick={() => { qPrice(p, ws, mn); update((d) => { const x = pById(d, p.id);
           if (x.ws !== ws) { d.priceLog.push({ date: today(), pid: p.id, field: 'ws', from: x.ws, to: ws, by: user, logged: true }); logTo(x, 'পাইকারি দাম ' + tk(x.ws) + ' › ' + tk(ws)); }
           if (x.min !== mn) { d.priceLog.push({ date: today(), pid: p.id, field: 'min', from: x.min, to: mn, by: user, logged: true }); logTo(x, 'কমপক্ষে দাম ' + tk(x.min) + ' › ' + tk(mn)); }
           x.ws = ws; x.min = mn; }); say('নতুন দাম রাখা হলো'); onClose(); }}>নতুন দাম রাখুন</button>
@@ -3453,7 +3470,7 @@ function GrnDetail({ no }) {
           {db.settings.barcode.on && <button className="btn btn-sec btn-full" style={{ fontSize: 16 }} onClick={() => setLabels(true)}><Ic n="print" />লেবেল</button>}
         </div>
       </div>
-      {pay && <Keypad title={s.name + ' কে দিলাম'} hint={'মোট পাওনা ' + tk(supplierDue(db, s.id))} value={0} onClose={() => setPay(false)} onDone={(n) => { if (n > 0) { update((d) => d.supplierPayments.push({ id: uid(), date: today(), supplierId: s.id, amount: n, grnNo: g.no, by: user, byId: me.id, at: stamp() })); say(tk(n) + ' দেওয়া লেখা হলো'); } setPay(false); }} />}
+      {pay && <Keypad title={s.name + ' কে দিলাম'} hint={'মোট পাওনা ' + tk(supplierDue(db, s.id))} value={0} onClose={() => setPay(false)} onDone={(n) => { if (n > 0) { const spId = uid(); qSupplierPay(spId, s.id, n, g.id, s.name); update((d) => d.supplierPayments.push({ id: spId, date: today(), supplierId: s.id, amount: n, grnNo: g.no, by: user, byId: me.id, at: stamp() })); say(tk(n) + ' দেওয়া লেখা হলো'); } setPay(false); }} />}
       {labels && <LabelSheet items={g.items.map((i) => { const p = pById(db, i.pid); return { p, v: vOf(p, i.vid), qty: i.qty }; })} onClose={() => setLabels(false)} />}
     </>
   );

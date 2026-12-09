@@ -77,7 +77,7 @@ Check the backend first for every group; ask the owner only about real mismatche
 | 2g-4 | Online-only: Excel import, removing a variant; fix: new supplier's "আগের পাওনা" goes with the new supplier | Done |
 | 2d-1 | Orders: new (queued; the server numbers it), cancel (queued) | Done |
 | 2d-2 | Trips: make + close (online only); deliveries + pickups (queued) | Done |
-| 2e-1 | GRN (queued, with paid amount), new prices after GRN (queued), supplier payments (queued) | To do |
+| 2e-1 | GRN (queued, with paid amount), new prices after GRN (queued), supplier payments (queued) | Done |
 | 2e-2 | Returns (queued; a warranty return's replace memo is made by the server, the phone does not upload its own), damaged stock + resolve (queued), repair finish (online only), quick-line match (queued) | To do |
 | 2f | Production: maker entries + entry removal (queued); job start and owner steps (online only) | To do |
 
