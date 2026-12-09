@@ -44,6 +44,6 @@ const st=[];
  await click(qa('.btn-pri').pop());
  await more('ফেরত'); await click('মাল ফেরত'); await click('মেমো নম্বর দিন'); await pk(['১','০','০','৩']); await click('ঠিক আছে');
  st.push('P3 after return: '+qa('.card.list .li .tiny').filter(x=>/ফেরত হতে পারে|সব ফেরত/.test(x.textContent)).map(x=>x.textContent).join(' | '));
- fs.writeFileSync('state.json', w.localStorage.getItem('dokan-pos-demo-v18')); console.log(st.join('\n')); console.log('ERRORS', errs.length, errs.slice(0,4)); process.exit(0);
+ fs.writeFileSync('state.json', w.localStorage.getItem('dokan-pos-demo-v19')); console.log(st.join('\n')); console.log('ERRORS', errs.length, errs.slice(0,4)); process.exit(0);
 })().catch(e=>{console.log('FAIL', e.message); console.log(st.join('\n')); console.log(errs.slice(0,4)); process.exit(1);});
 setTimeout(()=>{console.log('TIMEOUT'); console.log(st.join('\n')); process.exit(1)},120000);

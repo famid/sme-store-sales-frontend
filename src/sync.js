@@ -76,7 +76,8 @@ export function toDb(m, info, prevDb) {
 
   // counters: max(last_numbers + 1, local counter) (decision 7); the local one only from this shop's db
   const last = (info.device && info.device.last_numbers) || {};
-  const prev = prevDb && prevDb.settings && prevDb.settings.shopId === info.shop.id ? prevDb.settings : {};
+  const same = !!(prevDb && prevDb.settings && prevDb.settings.shopId === info.shop.id);
+  const prev = same ? prevDb.settings : {};
   const nextNo = (k, local) => Math.max(Math.max(num(last[k]), FLOOR[k] || 0) + 1, num(prev[local]));
   const lastNo = (k, local) => Math.max(num(last[k]), num(prev[local])); // sku / barcode / job keep the last used
 
@@ -392,7 +393,7 @@ export function toDb(m, info, prevDb) {
   }));
   const fixesOf = group('closing_fixes', 'closing_id'); // oldest first: the latest fix wins
   const closings = live('closings').map((x) => {
-    const c = { date: day(x.business_date), expected: num(x.expected_amount), counted: num(x.counted_amount), out: num(x.taken_out_amount), note: x.note || '', by: nameOf(x.created_by), at: at(x.created_at) };
+    const c = { id: x.id, date: day(x.business_date), expected: num(x.expected_amount), counted: num(x.counted_amount), out: num(x.taken_out_amount), note: x.note || '', by: nameOf(x.created_by), at: at(x.created_at) };
     (fixesOf[x.id] || []).forEach((f) => {
       (c.fixes = c.fixes || []).push({ t: at(f.created_at), by: nameOf(f.created_by), from: c.counted, to: num(f.counted_amount), why: f.reason || '' });
       c.counted = num(f.counted_amount); c.out = num(f.taken_out_amount);
@@ -440,7 +441,8 @@ export function toDb(m, info, prevDb) {
     suppliers: live('suppliers').map((x) => ({ id: x.id, name: x.name, phone: x.phone || '', address: x.address || '', openingDue: due('suppliers', x.id) })),
     sales, payments, returns, repairs, losses, orders, grns,
     supplierPayments, expenses, priceLog, assemblies, closings, moves: [...carry, ...moves], trips, jobs, cashMoves, handovers, imports,
-    recentSuppliers: [], recentBuyers: [], recentCats: [],
+    // phone-only conveniences survive a rebuild from the server
+    recentSuppliers: (same && prevDb.recentSuppliers) || [], recentBuyers: (same && prevDb.recentBuyers) || [], recentCats: (same && prevDb.recentCats) || [],
   };
   // dues: openingDue = server balance − what local history adds (decision 9; due_entries are inside it, decision 13)
   db.customers.forEach((c) => { c.openingDue = 0; c.openingDue = r2(due('customers', c.id) - customerDue(db, c.id)); });

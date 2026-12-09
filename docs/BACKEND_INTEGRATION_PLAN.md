@@ -25,6 +25,7 @@ Sync rules: backend `docs/rules/01-GLOBAL-RULES.md` section P (rules 66-73). Log
 | 15 | A closed trip's cash summary comes from `handovers` (kind `trip`) in the same part as trips. |
 | 16 | Supplier returns: skipped for now (no app screen yet; to be built in the frontend later). Supplier due and stock still match the server (server totals). |
 | 17 | Drawer: the phone keeps `settings.cashStart` (morning cash of the first downloaded day) = opening cash + (server's expected today − phone's), so today's drawer matches the server. The setting "প্রথম দিনের সকালের ক্যাশ" is not changed; demo has no `cashStart`. Known limit: skipped supplier-return cash (decision 16) makes days before it show that amount off. |
+| 18 | Offline = only the backend's `@OfflineAllowed` actions (26). Everything else (settings, staff, roles, devices, payment accounts, লাইন, categories, trip make/close, owner production steps, repair finish, online money verify, বুঝে পেলাম, cash in/out, "ঠিক আছে", Excel import, due adjustments) needs internet: the phone says "এই কাজে ইন্টারনেট লাগবে" and saves nothing. If categories / লাইন are needed offline later: change the backend first, then the frontend. |
 
 ## Step 1 — login + first download
 | Part | Work | Status |
@@ -63,7 +64,18 @@ Check the backend first for every group; ask the owner only about real mismatche
 - E. **Cash:** `expenses` → `db.expenses` (server category codes = app names, all 8 match); `closings` + `closing_fixes` → `db.closings`; `cash_moves` → `db.cashMoves`; `handovers` kind `staff` → `db.handovers`.
 - F. **Other:** `reviews` → "reviewed" marks; `imports` → `db.imports`.
 - G. **Final checks:** dues match the server (decision 9); today's expected drawer matches `balances.drawer`.
- — upload queue
+
+## Step 2 — upload queue
+| Part | Work | Status |
+|---|---|---|
+| 2a | Queue engine (kv `dokan-pos-queue`), upload loop, sync icon, "আটকে আছে" list, logout warning, online-only guard; then sales (checkout) | Done |
+| 2b | Khata collections, expenses, cash closing + fixes | Done |
+| 2c | Products, customers, suppliers (new + edits, changed fields only) | To do |
+| 2d | Orders, deliveries, pickups (+ online-only: trip make/close) | To do |
+| 2e | GRN, price changes, supplier payments, returns, damaged stock (+ online-only: repair finish) | To do |
+| 2f | Production entries (+ online-only: owner job steps) | To do |
+| 2g | Online-only management: settings, staff, roles, payment accounts, লাইন, categories, cash in/out, handovers, verify, reviews, import | To do |
+
 - Every `update()` save path (77 calls) also adds a server request to the queue: headers `x-queue-id`, `x-queued-by`, `x-made-at`; device date as `business_date`.
 - Upload oldest first, retry automatically (rule 71). A refused item and its dependents go to "আটকে আছে" with the reason; the rest continue (rule 72).
 - Sync icon with the waiting count (rule 73). Logout warning for unsynced work (auth.md rule 28). Ask the browser for persistent storage.

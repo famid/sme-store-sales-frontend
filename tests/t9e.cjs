@@ -4,7 +4,7 @@ const H=require('./common.cjs')(); const { w, errs, wait, q, qa, btn, click, sv,
  await click('বিক্রি'); for(let i=0;i<10;i++){ qa('.tile')[0].click(); await wait(3);} await click('দাম দিন');
  await click(qa('.card.li')[0]); qa('.sheet .li').find(b=>b.textContent.includes('শাপলা')).click(); await wait();
  await click('পৌঁছে দিতে হবে'); await click('পুরো পেলাম'); await click('বিক্রি শেষ');
- await navTo('হোম'); await click('ডেলিভারি'); qa('label.li input').find(i=>i.closest('label').textContent.includes('শাপলা')).click(); await wait();
+ await navTo('আরো'); await click(qa('.qa').find(b=>b.textContent.trim()==='ডেলিভারি')); qa('label.li input').find(i=>i.closest('label').textContent.includes('শাপলা')).click(); await wait();
  await click(qa('.chips button').find(b=>b.textContent==='জয়')); await click('ট্রিপ শুরু');
  await logout(); await login('01911222222','2222'); await click('ডেলিভারি');
  qa('.card.list .li').find(b=>b.textContent.includes('শাপলা')).click(); await wait();

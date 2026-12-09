@@ -7,7 +7,15 @@ const p2 = (n) => String(n).padStart(2, '0');
 export const isoOf = (d) => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
 export const dayISO = (off = 0) => { const d = new Date(); d.setDate(d.getDate() + off); return isoOf(d); };
 export const today = () => dayISO(0);
-export const uid = () => Math.random().toString(36).slice(2, 9);
+// v4 UUID; getRandomValues also works on plain http (LAN), randomUUID does not
+export function uuid() {
+  const b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+// Server mode (VITE_API_URL set): new records get UUIDs the server accepts; demo keeps short ids.
+const serverIds = () => { try { return !!String((import.meta.env || {}).VITE_API_URL || '').trim(); } catch (e) { return false; } };
+export const uid = () => (serverIds() ? uuid() : Math.random().toString(36).slice(2, 9));
 export const clone = (o) => (typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o)));
 export const r4 = (n) => Math.round((Number(n) + Number.EPSILON) * 10000) / 10000;
 export const r2 = (n) => Math.round(n * 100) / 100;

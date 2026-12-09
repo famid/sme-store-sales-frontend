@@ -1,4 +1,6 @@
 import React from 'react';
+import { SERVER } from './api.js';
+import { useQueue } from './queue.js';
 import {
   IconChevronLeft, IconShoppingCart, IconPackage, IconHome, IconNotebook, IconLayoutGrid, IconMicrophone, IconCamera,
   IconSearch, IconCheck, IconAlertTriangle, IconWifiOff, IconCloudCheck, IconBolt, IconPrinter, IconBrandWhatsapp,
@@ -67,7 +69,45 @@ export const Ic = ({ n, s = 22, w = 1.75, style }) => { const C = I[n] || IconPa
 export const Circle = ({ n, size = 44, tone = 'brand' }) => <span className={'circ ' + tone} style={{ width: size, height: size }}><Ic n={n} s={Math.round(size * 0.5)} /></span>;
 
 // ---------- layout pieces ----------
+// Server mode: the real queue (global rule 73). Same badge and style as the demo toggle below.
+function ServerSyncBadge() {
+  const { say } = useApp();
+  const { online, waiting, stuck, busy } = useQueue();
+  const [open, setOpen] = React.useState(false);
+  const ok = !stuck.length && !waiting;
+  const text = stuck.length ? 'আটকে আছে ' + bn(stuck.length) : !online ? 'অফলাইন · ' + bn(waiting) + 'টি জমা' : waiting ? bn(waiting) + 'টি উঠছে…' : 'সব উঠে গেছে';
+  const tap = () => {
+    if (stuck.length) { setOpen(true); return; }
+    say(!online ? 'নেট এলে নিজে থেকে উঠে যাবে' : waiting ? (busy ? 'উঠছে…' : 'একটু পরে নিজে থেকে উঠবে') : 'সব উঠে গেছে');
+  };
+  const main = stuck.filter((x) => !x.dependent); const deps = stuck.filter((x) => x.dependent);
+  return (
+    <>
+      <button className={'sync' + (ok && online ? ' ok' : '')} onClick={tap} aria-label={'সার্ভারে ওঠা: ' + text}>
+        <Ic n={stuck.length ? 'warn' : online ? 'cloud' : 'wifiOff'} s={15} />{text}
+      </button>
+      {open && <Sheet title="আটকে আছে" onClose={() => setOpen(false)}>
+        <div className="card list">
+          {main.map((x) => (
+            <div key={x.id} className="li" style={{ display: 'block' }}>
+              <div className="small b">{x.label || x.path}</div>
+              <div className="tiny" style={{ color: 'var(--warn-t)', marginTop: 2 }}>{x.reason}</div>
+              {deps.some((d) => (d.uses || []).some((u) => (x.makes || []).includes(u))) && <div className="tiny muted" style={{ marginTop: 2 }}>+ {bn(deps.filter((d) => (d.uses || []).some((u) => (x.makes || []).includes(u))).length)}টি এর উপর নির্ভর করে আটকে আছে</div>}
+            </div>
+          ))}
+          {!main.length && deps.map((x) => <div key={x.id} className="li" style={{ display: 'block' }}><div className="small b">{x.label || x.path}</div><div className="tiny" style={{ color: 'var(--warn-t)', marginTop: 2 }}>{x.reason}</div></div>)}
+        </div>
+        <div className="tiny muted" style={{ marginTop: 8 }}>মালিককে দেখান। বাকি সব উঠতে থাকবে।</div>
+      </Sheet>}
+    </>
+  );
+}
+
 export function SyncBadge() {
+  if (SERVER) return <ServerSyncBadge />;
+  return <DemoSyncBadge />;
+}
+function DemoSyncBadge() {
   const { db, update, say } = useApp();
   const { online, pending } = db.settings;
   const toggle = () => {
