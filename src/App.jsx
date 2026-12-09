@@ -1199,16 +1199,20 @@ function ProductDetail({ pid }) {
   const dvStock = vOf(p, dv).stock;
   const markDamaged = () => {
     if (dq > dvStock) { say('স্টকে এত নেই'); return; }
-    update((d) => { stockOut(d, pid, dv, dq, 'damage', why); pById(d, pid).damaged += dq; mv(d, pid, 'damage', dq, 'damaged', why); logTo(pById(d, pid), bn(dq) + 'টি নষ্ট লেখা হলো (' + why + ')'); });
+    if (SERVER) enqueue({ path: '/stock/damaged', uses: [pid], label: 'নষ্ট মাল · ' + p.name + ' · ' + bn(dq) + 'টি', body: { id: uuid(), product_id: pid, variant_id: dv, qty: dq, reason: why, business_date: today() } });
+    update((d) => { stockOut(d, pid, dv, dq, 'damage', why); pById(d, pid).damaged += dq; addDamVar(pById(d, pid), dv, dq); mv(d, pid, 'damage', dq, 'damaged', why); logTo(pById(d, pid), bn(dq) + 'টি নষ্ট লেখা হলো (' + why + ')'); });
     setSheet(null); say(bn(dq) + 'টি নষ্ট মালে গেল (' + why + ')');
   };
-  const resolve = (how) => update((d) => {
-    const x = pById(d, pid); x.damaged -= 1; mv(d, pid, how === 'back' ? 'supback' : how === 'loss' ? 'loss' : 'tofix', -1, 'damaged');
+  const resolve = (how) => { const dvar = damVar(p);
+    if (SERVER) enqueue({ path: '/stock/damaged/resolve', uses: [pid], label: 'নষ্ট মাল · ' + p.name + ' · ' + ({ back: 'সাপ্লায়ার বদলে দিল', loss: 'লস', repair: 'মেরামতে' })[how],
+      body: { id: uuid(), product_id: pid, variant_id: dvar, qty: 1, action: { back: 'supplier_replaced', loss: 'loss', repair: 'repair' }[how], business_date: today() } });
+    update((d) => {
+    const x = pById(d, pid); x.damaged -= 1; addDamVar(x, dvar, -1); mv(d, pid, how === 'back' ? 'supback' : how === 'loss' ? 'loss' : 'tofix', -1, 'damaged');
     logTo(x, how === 'back' ? '১টি নষ্ট মাল সাপ্লায়ার বদলে দিল' : how === 'loss' ? '১টি নষ্ট মাল লস ধরা হলো' : '১টি নষ্ট মাল মেরামতে পাঠানো হলো');
     if (how === 'back') stockIn(d, pid, null, 1, x.cost, 'supback', 'সাপ্লায়ার');
     if (how === 'loss') d.losses.push({ id: uid(), date: today(), pid, qty: 1, amount: x.cost, reason: 'নষ্ট — লস' });
     if (how === 'repair') { d.repairs.push({ id: uid(), pid, date: today(), saleNo: null, status: 'queue', cost: 0, note: 'নষ্ট মাল থেকে' }); mv(d, pid, 'tofix', 1, 'repair'); }
-  });
+  }); };
   const Stat = ({ v, t, cls }) => <div className="card" style={{ padding: '10px 8px', textAlign: 'center' }}><div className={'num ' + (cls || '')} style={{ fontSize: 24 }}>{v}</div><div className="tiny muted">{t}</div></div>;
   const openRef = (ref) => { const r = refOf(ref); if (!r) return; if (r.memo && saleByNo(db, r.memo)) go('bill', { no: r.memo }); if (r.grn && can('grn')) go('grn', { no: r.grn }); };
   const BUCKET = { repaired: 'মেরামতি স্টক', damaged: 'নষ্ট মাল', repair: 'মেরামতের লাইন', transit: 'পথে', maker: 'কারিগরের হাতে' };
@@ -2582,6 +2586,18 @@ function returnLeft(db, s, k) {
   const back = db.returns.filter((r) => r.type === 'commercial' && r.saleNo === s.no && !r.tripId && (r.line != null ? r.line === k : r.pid === it.pid && (!r.vid || r.vid === it.vid))).reduce((a, r) => a + r.qty, 0);
   return { sold, back, left: Math.max(0, sold - back) };
 }
+// ---------- server mode: returns, damaged stock, repairs, quick-line match (step 2e-2) ----------
+// A line's server id; a sale not downloaded since it was made uses the queue's "<saleId>#L<n>" (queue.js swaps it).
+const lineIdOf = (s, idx) => (s.items[idx] && s.items[idx].lineId) || s.id + '#L' + idx;
+function qReturn(id, s, idx, type, extra) {
+  if (!SERVER) return;
+  enqueue({ path: '/returns', makes: [id], uses: [s.id], label: (type === 'warranty' ? 'ওয়ারেন্টি বদল' : 'মাল ফেরত') + ' · মেমো ' + dn(s.no),
+    body: { id, type, sale_id: s.id, sale_line_id: lineIdOf(s, idx), business_date: today(), ...extra } });
+}
+// damaged stock is per variant on the server; the app counts it per product: keep which variant holds it
+const damVar = (p) => (Object.entries(p.damagedVar || {}).find(([, q]) => q > 0) || [p.variants[0].id])[0];
+const addDamVar = (x, vid, q) => { x.damagedVar = x.damagedVar || {}; x.damagedVar[vid] = (x.damagedVar[vid] || 0) + q; };
+
 function Returns() {
   const { db, update, say, user, resetTo, me } = useApp();
   const [type, setType] = useState(null); const [no, setNo] = useState(null); const [kp, setKp] = useState(false);
@@ -2600,10 +2616,11 @@ function Returns() {
   const saveCommercial = () => {
     if (!lim || qty > lim.left) { say('এই মালের আর ' + bn(lim ? lim.left : 0) + 'টি ফেরত হতে পারে'); return; }
     const amount = amt ?? r2(it.price * qty);
+    const rid = uid(); qReturn(rid, s, idx, 'commercial', { qty, amount, method: s.customerId ? method : 'cash', ...(why ? { reason: why } : {}) });
     update((d) => {
       if (it.variant === 'repaired') { pById(d, it.pid).repaired += qty; mv(d, it.pid, 'ret', qty, 'repaired', 'মেমো ' + dn(s.no)); }
       else stockIn(d, it.pid, it.vid, qty, it.cost, 'ret', 'মেমো ' + dn(s.no));
-      d.returns.push({ id: uid(), date: today(), byId: me.id, type: 'commercial', saleNo: s.no, line: idx, customerId: s.customerId, pid: it.pid, vid: it.vid, name: it.name, qty, amount, cost: it.cost, costFifo: it.costFifo, costOut: 0, method: s.customerId ? method : 'cash', reason: why, outcome: 'stock', staff: user });
+      d.returns.push({ id: rid, date: today(), byId: me.id, type: 'commercial', saleNo: s.no, line: idx, customerId: s.customerId, pid: it.pid, vid: it.vid, name: it.name, qty, amount, cost: it.cost, costFifo: it.costFifo, costOut: 0, method: s.customerId ? method : 'cash', reason: why, outcome: 'stock', staff: user });
     });
     say(bn(qty) + 'টি স্টকে ফিরলো · ' + (s.customerId && method === 'due' ? 'বাকি থেকে ' + tk(amount) + ' কাটা হলো' : tk(amount) + ' নগদ ফেরত'));
     resetTo('home');
@@ -2612,12 +2629,13 @@ function Returns() {
     if (!lim || qty > lim.left) { say('এই মালের আর ' + bn(lim ? lim.left : 0) + 'টি কাস্টমারের কাছে আছে'); return; }
     if (vOf(p, it.vid).stock < qty) { say('বদলে দেওয়ার মতো ভালো মাল স্টকে নেই'); return; }
     const rno = db.settings.memoNo; const own = p.type === 'assembled';
+    const rid = uid(); qReturn(rid, s, idx, 'warranty', { qty, reason: 'নষ্ট' });
     update((d) => {
       d.settings.memoNo += 1;
       const x = pById(d, p.id); stockOut(d, p.id, it.vid, qty, 'replace', 'মেমো ' + dn(s.no));
       if (own) { for (let n = 0; n < qty; n += 1) d.repairs.push({ id: uid(), pid: p.id, date: today(), saleNo: s.no, status: 'queue', cost: 0, note: '' }); mv(d, p.id, 'faulty', qty, 'repair', 'মেমো ' + dn(s.no)); }
-      else { x.damaged += qty; mv(d, p.id, 'faulty', qty, 'damaged', 'মেমো ' + dn(s.no)); }
-      d.returns.push({ id: uid(), date: today(), type: 'warranty', saleNo: s.no, line: idx, customerId: s.customerId, pid: p.id, name: p.name, qty, amount: 0, costOut: r2(x.cost * qty), method: null, reason: 'নষ্ট', outcome: own ? 'repair' : 'damaged', staff: user });
+      else { x.damaged += qty; addDamVar(x, it.vid || x.variants[0].id, qty); mv(d, p.id, 'faulty', qty, 'damaged', 'মেমো ' + dn(s.no)); }
+      d.returns.push({ id: rid, date: today(), type: 'warranty', saleNo: s.no, line: idx, customerId: s.customerId, pid: p.id, name: p.name, qty, amount: 0, costOut: r2(x.cost * qty), method: null, reason: 'নষ্ট', outcome: own ? 'repair' : 'damaged', staff: user });
       d.sales.push({ id: uid(), no: rno, date: today(), time: nowTime(), customerId: s.customerId, staff: user, items: [{ pid: p.id, vid: it.vid, name: it.name + ' (বদল)', variant: 'new', qty, price: 0, cost: x.cost, costFifo: x.cost, min: 0, quick: false, matched: true, reviewed: true, warranty: it.warranty, warrantyUntil: it.warrantyUntil }], total: 0, paid: 0, due: 0, kind: 'replace', refNo: s.no, orderId: null, note: '' });
     });
     say(own ? 'নষ্টটা মেরামতে গেল, ভালোটা দেওয়া হলো' : 'নষ্টটা “নষ্ট মালে” গেল, ভালোটা দেওয়া হলো');
@@ -2691,13 +2709,21 @@ function Returns() {
 }
 
 /* ================= REPAIRS ================= */
+async function repairIdOf(db, fresh, r) {
+  const n = await fresh(); if (n.repairs.some((x) => x.id === r.id)) return r.id;
+  const s = r.saleNo && db.sales.find((x) => x.no === r.saleNo); const sn = s && (n.sales.find((x) => x.id === s.id) || {}).no;
+  const hit = n.repairs.find((x) => x.status === 'queue' && x.pid === r.pid && (x.saleNo || null) === (sn || null)) || n.repairs.find((x) => x.status === 'queue' && x.pid === r.pid);
+  if (!hit) throw new Error('মেরামতটি সার্ভারে পাওয়া যায়নি — একটু পরে আবার চেষ্টা করুন');
+  return hit.id;
+}
 function Repairs() {
-  const { db, update, say, user } = useApp();
+  const { db, update, say, user, online } = useApp();
   const [fix, setFix] = useState(null); const [cost, setCost] = useState(0);
   const queue = db.repairs.filter((r) => r.status === 'queue');
   const done = db.repairs.filter((r) => r.status !== 'queue').slice().reverse();
   const own = db.products.filter((p) => p.type === 'assembled');
-  const finish = (r, how) => {
+  const finish = (r, how) => online(async (fresh) => api('/repairs/' + (await repairIdOf(db, fresh, r)) + '/finish', { method: 'POST',
+    body: { outcome: { new: 'fixed_new', rep: 'fixed_repaired', scrap: 'scrap' }[how], ...(cost ? { repair_cost_amount: cost } : {}), business_date: today() } }), () => {
     update((d) => {
       const x = d.repairs.find((y) => y.id === r.id); const p = pById(d, r.pid); x.cost = cost; x.by = user; x.at = stamp();
       const ref = r.saleNo ? 'মেমো ' + r.saleNo : 'মেরামত';
@@ -2707,7 +2733,7 @@ function Repairs() {
     });
     say(how === 'scrap' ? 'লস হিসেবে লেখা হলো' : how === 'new' ? 'ভালো স্টকে ফিরলো' : 'মেরামতি স্টকে গেল — আলাদা দামে বেচতে পারবেন');
     setFix(null); setCost(0);
-  };
+  });
   const label = { 'fixed-new': ['tag g', 'নতুন হিসেবে'], 'fixed-repaired': ['tag n', 'মেরামতি স্টকে'], scrap: ['tag r', 'ঠিক হয়নি'] };
   return (
     <>
@@ -2976,6 +3002,8 @@ function Closing() {
         </div>
       </Sheet>}
       {match && <ProductPicker title={'“' + match.it.name + '” কোন মাল?'} filter={(p) => p.type !== 'part'} onClose={() => setMatch(null)} onPick={(p) => {
+        if (SERVER) enqueue({ path: '/sales/' + match.sale.id + '/lines/' + lineIdOf(match.sale, match.idx) + '/match', uses: [match.sale.id, p.id], label: 'দ্রুত বিক্রি মেলানো · ' + p.name,
+          body: { product_id: p.id, variant_id: p.variants[0].id, business_date: today() } });
         update((d) => { const sl = d.sales.find((s) => s.id === match.sale.id); const it = sl.items[match.idx]; const x = pById(d, p.id); (sl.history = sl.history || []).push({ t: today(), by: user, text: 'দ্রুত বিক্রি “' + it.name + '” মেলানো হলো: ' + p.name }); it.pid = p.id; it.vid = x.variants[0].id; it.cost = x.cost; it.min = x.min; it.matched = true; it.reviewed = true; it.costFifo = stockOut(d, p.id, null, it.qty, 'match', 'মেমো ' + dn(match.sale.no), undefined, { no: match.sale.no, idx: match.idx }); });
         say('মিলে গেছে — ' + p.name + ' স্টক থেকে কমলো'); setMatch(null);
       }} />}

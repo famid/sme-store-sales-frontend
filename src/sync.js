@@ -122,7 +122,7 @@ export function toDb(m, info, prevDb) {
     (stock[p.id] || []).forEach((b) => {
       const q = num(b.qty);
       if (b.bucket === 'good') { x.stock += q; const v = variants.find((y) => y.id === b.variant_id) || variants[0]; v.stock += q; }
-      else if (b.bucket === 'damaged') x.damaged += q;
+      else if (b.bucket === 'damaged') { x.damaged += q; if (q > 0) (x.damagedVar = x.damagedVar || {})[b.variant_id] = q; }
       else if (b.bucket === 'repaired') x.repaired += q;
       // transit / maker / repair: the app counts these from moves (part 1e)
     });
