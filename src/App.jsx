@@ -816,6 +816,7 @@ function Checkout() {
     if (due > 0 && !cust) { say('বাকি রাখতে হলে কাস্টমার বাছুন'); setPick(true); return; }
     if (deliver && !cust) { say('পৌঁছে দিতে হলে কাস্টমার বাছুন'); setPick(true); return; }
     const no = db.settings.memoNo; const saleId = uid();
+    const lineIds = lines.map(() => uuid()); const payIds = payLines.map(() => uuid()); // server mode: the phone names lines + payments (sales rule 14)
     update((d) => {
       d.settings.memoNo += 1;
       if (cart.reissueOf) cancelMemo(d, cart.reissueOf, cart.reissueWhy || 'ভুল ঠিক করা', user, no);
@@ -827,10 +828,10 @@ function Checkout() {
           if (it.variant === 'repaired') { p.repaired -= it.qty; mv(d, p.id, 'salerep', -it.qty, 'repaired', 'মেমো ' + no, p.cost); fifo = avg; }
           else fifo = deliver ? reserveOut(d, p.id, it.vid, it.qty, 'মেমো ' + no, undefined, { no, idx: k }) : stockOut(d, p.id, it.vid, it.qty, 'sale', 'মেমো ' + no, undefined, { no, idx: k });
         }
-        return { pid: it.pid, vid: it.vid || null, name: it.name, variant: it.variant, qty: it.qty, price: it.price, cost: avg, costFifo: fifo, min: p ? (b2b ? p.ws : p.min) : 0, quick: !!it.quick, matched: !it.quick, reviewed: !!cart.orderId,
+        return { ...(SERVER ? { lineId: lineIds[k] } : {}), pid: it.pid, vid: it.vid || null, name: it.name, variant: it.variant, qty: it.qty, price: it.price, cost: avg, costFifo: fifo, min: p ? (b2b ? p.ws : p.min) : 0, quick: !!it.quick, matched: !it.quick, reviewed: !!cart.orderId,
           warranty: p ? p.warranty : null, warrantyUntil: p && !b2b ? addPeriod(today(), p.warranty) : null };
       });
-      d.sales.push({ id: saleId, no, date: today(), time: nowTime(), customerId: cart.customerId, staff: user, items, subtotal: raw, roundAdj, total, paid, due, pays: payLines.map(({ auto, ...x }) => ({ ...x, by: user, at: stamp(), verified: isCash(x) || !!x.verified })), kind: 'sale', refNo: null, orderId: cart.orderId, note: cart.note || '', reissueOf: cart.reissueOf || null, history: [], overLimit: overLimit ? { limit: cust.limit, over: r2(prevDue + due - cust.limit), ok: false } : null, delivery: deliver ? { status: 'pending', tripId: null, got: [], log: [{ t: stamp(), by: user, text: 'বিল হলো — পৌঁছে দিতে হবে' }] } : null });
+      d.sales.push({ id: saleId, no, date: today(), time: nowTime(), customerId: cart.customerId, staff: user, items, subtotal: raw, roundAdj, total, paid, due, pays: payLines.map(({ auto, ...x }, k) => ({ ...x, ...(SERVER ? { id: payIds[k] } : {}), by: user, at: stamp(), verified: isCash(x) || !!x.verified })), kind: 'sale', refNo: null, orderId: cart.orderId, note: cart.note || '', reissueOf: cart.reissueOf || null, history: [], overLimit: overLimit ? { limit: cust.limit, over: r2(prevDue + due - cust.limit), ok: false } : null, delivery: deliver ? { status: 'pending', tripId: null, got: [], log: [{ t: stamp(), by: user, text: 'বিল হলো — পৌঁছে দিতে হবে' }] } : null });
 
       if (cust) d.recentBuyers = [cust.id, ...d.recentBuyers.filter((x) => x !== cust.id)].slice(0, 6);
       if (cart.orderId) {
@@ -846,15 +847,15 @@ function Checkout() {
         path: '/sales',
         body: {
           id: saleId, number: deviceCode(db) + '-' + no, business_date: today(), customer_id: cart.customerId || null, total, note: cart.note || null,
-          lines: lines.map((it) => (it.quick ? { quick: true, name: it.name, qty: it.qty, price: it.price }
-            : { product_id: it.pid, variant_id: vidOf(it), qty: it.qty, price: it.price, ...(it.variant === 'repaired' ? { repaired: true } : {}) })),
-          payments: payLines.filter((x) => x.amount).map((x) => (isCash(x) ? { account_id: null, amount: x.amount }
-            : { account_id: x.acc, amount: x.amount, ...(x.trx ? { trx_id: x.trx } : {}), ...(x.sent ? { sent_amount: x.sent } : {}) })),
+          lines: lines.map((it, k) => (it.quick ? { id: lineIds[k], quick: true, name: it.name, qty: it.qty, price: it.price }
+            : { id: lineIds[k], product_id: it.pid, variant_id: vidOf(it), qty: it.qty, price: it.price, ...(it.variant === 'repaired' ? { repaired: true } : {}) })),
+          payments: payLines.map((x, k) => [x, payIds[k]]).filter(([x]) => x.amount).map(([x, id]) => (isCash(x) ? { id, account_id: null, amount: x.amount }
+            : { id, account_id: x.acc, amount: x.amount, ...(x.trx ? { trx_id: x.trx } : {}), ...(x.sent ? { sent_amount: x.sent } : {}) })),
           delivery: !!deliver,
           ...(old ? { reissue_of_sale_id: old.id, reissue_reason: cart.reissueWhy || 'ভুল ঠিক করা' } : {}),
           ...(cart.orderId ? { order_id: cart.orderId, ...(cart.changeText ? { order_change_note: cart.note || cart.changeText } : {}) } : {}),
         },
-        makes: [saleId], uses: [cart.customerId, old && old.id, cart.orderId, ...lines.map((it) => it.pid)], lineIds: saleId,
+        makes: [saleId], uses: [cart.customerId, old && old.id, cart.orderId, ...lines.map((it) => it.pid)], 
         label: 'মেমো ' + dn(no) + ' · ' + tk(total),
       });
     }
@@ -1203,15 +1204,15 @@ function ProductDetail({ pid }) {
     update((d) => { stockOut(d, pid, dv, dq, 'damage', why); pById(d, pid).damaged += dq; addDamVar(pById(d, pid), dv, dq); mv(d, pid, 'damage', dq, 'damaged', why); logTo(pById(d, pid), bn(dq) + 'টি নষ্ট লেখা হলো (' + why + ')'); });
     setSheet(null); say(bn(dq) + 'টি নষ্ট মালে গেল (' + why + ')');
   };
-  const resolve = (how) => { const dvar = damVar(p);
+  const resolve = (how) => { const dvar = damVar(p); const rpid = uid();
     if (SERVER) enqueue({ path: '/stock/damaged/resolve', uses: [pid], label: 'নষ্ট মাল · ' + p.name + ' · ' + ({ back: 'সাপ্লায়ার বদলে দিল', loss: 'লস', repair: 'মেরামতে' })[how],
-      body: { id: uuid(), product_id: pid, variant_id: dvar, qty: 1, action: { back: 'supplier_replaced', loss: 'loss', repair: 'repair' }[how], business_date: today() } });
+      body: { id: uuid(), product_id: pid, variant_id: dvar, qty: 1, action: { back: 'supplier_replaced', loss: 'loss', repair: 'repair' }[how], ...(how === 'repair' ? { repair_ids: [rpid] } : {}), business_date: today() } });
     update((d) => {
     const x = pById(d, pid); x.damaged -= 1; addDamVar(x, dvar, -1); mv(d, pid, how === 'back' ? 'supback' : how === 'loss' ? 'loss' : 'tofix', -1, 'damaged');
     logTo(x, how === 'back' ? '১টি নষ্ট মাল সাপ্লায়ার বদলে দিল' : how === 'loss' ? '১টি নষ্ট মাল লস ধরা হলো' : '১টি নষ্ট মাল মেরামতে পাঠানো হলো');
     if (how === 'back') stockIn(d, pid, null, 1, x.cost, 'supback', 'সাপ্লায়ার');
     if (how === 'loss') d.losses.push({ id: uid(), date: today(), pid, qty: 1, amount: x.cost, reason: 'নষ্ট — লস' });
-    if (how === 'repair') { d.repairs.push({ id: uid(), pid, date: today(), saleNo: null, status: 'queue', cost: 0, note: 'নষ্ট মাল থেকে' }); mv(d, pid, 'tofix', 1, 'repair'); }
+    if (how === 'repair') { d.repairs.push({ id: rpid, pid, date: today(), saleNo: null, status: 'queue', cost: 0, note: 'নষ্ট মাল থেকে' }); mv(d, pid, 'tofix', 1, 'repair'); }
   }); };
   const Stat = ({ v, t, cls }) => <div className="card" style={{ padding: '10px 8px', textAlign: 'center' }}><div className={'num ' + (cls || '')} style={{ fontSize: 24 }}>{v}</div><div className="tiny muted">{t}</div></div>;
   const openRef = (ref) => { const r = refOf(ref); if (!r) return; if (r.memo && saleByNo(db, r.memo)) go('bill', { no: r.memo }); if (r.grn && can('grn')) go('grn', { no: r.grn }); };
@@ -2647,11 +2648,11 @@ function Returns() {
     if (!lim || qty > lim.left) { say('এই মালের আর ' + bn(lim ? lim.left : 0) + 'টি কাস্টমারের কাছে আছে'); return; }
     if (vOf(p, it.vid).stock < qty) { say('বদলে দেওয়ার মতো ভালো মাল স্টকে নেই'); return; }
     const rno = db.settings.memoNo; const own = p.type === 'assembled';
-    const rid = uid(); qReturn(rid, s, idx, 'warranty', { qty, reason: 'নষ্ট' });
+    const rid = uid(); const rids = own ? Array.from({ length: qty }, () => uid()) : []; qReturn(rid, s, idx, 'warranty', { qty, reason: 'নষ্ট', ...(own ? { repair_ids: rids } : {}) });
     update((d) => {
       d.settings.memoNo += 1;
       const x = pById(d, p.id); stockOut(d, p.id, it.vid, qty, 'replace', 'মেমো ' + dn(s.no));
-      if (own) { for (let n = 0; n < qty; n += 1) d.repairs.push({ id: uid(), pid: p.id, date: today(), saleNo: s.no, status: 'queue', cost: 0, note: '' }); mv(d, p.id, 'faulty', qty, 'repair', 'মেমো ' + dn(s.no)); }
+      if (own) { for (let n = 0; n < qty; n += 1) d.repairs.push({ id: rids[n], pid: p.id, date: today(), saleNo: s.no, status: 'queue', cost: 0, note: '' }); mv(d, p.id, 'faulty', qty, 'repair', 'মেমো ' + dn(s.no)); }
       else { x.damaged += qty; addDamVar(x, it.vid || x.variants[0].id, qty); mv(d, p.id, 'faulty', qty, 'damaged', 'মেমো ' + dn(s.no)); }
       d.returns.push({ id: rid, date: today(), type: 'warranty', saleNo: s.no, line: idx, customerId: s.customerId, pid: p.id, name: p.name, qty, amount: 0, costOut: r2(x.cost * qty), method: null, reason: 'নষ্ট', outcome: own ? 'repair' : 'damaged', staff: user });
       d.sales.push({ id: uid(), no: rno, date: today(), time: nowTime(), customerId: s.customerId, staff: user, items: [{ pid: p.id, vid: it.vid, name: it.name + ' (বদল)', variant: 'new', qty, price: 0, cost: x.cost, costFifo: x.cost, min: 0, quick: false, matched: true, reviewed: true, warranty: it.warranty, warrantyUntil: it.warrantyUntil }], total: 0, paid: 0, due: 0, kind: 'replace', refNo: s.no, orderId: null, note: '' });
@@ -2727,20 +2728,13 @@ function Returns() {
 }
 
 /* ================= REPAIRS ================= */
-async function repairIdOf(db, fresh, r) {
-  const n = await fresh(); if (n.repairs.some((x) => x.id === r.id)) return r.id;
-  const s = r.saleNo && db.sales.find((x) => x.no === r.saleNo); const sn = s && (n.sales.find((x) => x.id === s.id) || {}).no;
-  const hit = n.repairs.find((x) => x.status === 'queue' && x.pid === r.pid && (x.saleNo || null) === (sn || null)) || n.repairs.find((x) => x.status === 'queue' && x.pid === r.pid);
-  if (!hit) throw new Error('মেরামতটি সার্ভারে পাওয়া যায়নি — একটু পরে আবার চেষ্টা করুন');
-  return hit.id;
-}
 function Repairs() {
   const { db, update, say, user, online } = useApp();
   const [fix, setFix] = useState(null); const [cost, setCost] = useState(0);
   const queue = db.repairs.filter((r) => r.status === 'queue');
   const done = db.repairs.filter((r) => r.status !== 'queue').slice().reverse();
   const own = db.products.filter((p) => p.type === 'assembled');
-  const finish = (r, how) => online(async (fresh) => api('/repairs/' + (await repairIdOf(db, fresh, r)) + '/finish', { method: 'POST',
+  const finish = (r, how) => online(() => api('/repairs/' + r.id + '/finish', { method: 'POST',
     body: { outcome: { new: 'fixed_new', rep: 'fixed_repaired', scrap: 'scrap' }[how], ...(cost ? { repair_cost_amount: cost } : {}), business_date: today() } }), () => {
     update((d) => {
       const x = d.repairs.find((y) => y.id === r.id); const p = pById(d, r.pid); x.cost = cost; x.by = user; x.at = stamp();
@@ -2804,6 +2798,7 @@ function qProduct(key, before, p, added) {
     body = diff(prodBody(before), prodBody(p));
     const renamed = p.variants.filter((v) => { const o = before.variants.find((y) => y.id === v.id); return o && o.name !== v.name; }).map((v) => ({ id: v.id, name: v.name }));
     if (renamed.length || vars.length) body.variants = [...renamed, ...vars];
+    if (p.cost !== before.cost) body.cost = p.cost; // cost correction (stock.md rule 16)
     Object.assign(body, opening);
     if (!Object.keys(body).length) return;
   }
@@ -3222,7 +3217,7 @@ function HistoryPage({ src, title }) {
 function Section({ t, children }) { return <div className="card cardpad stack" style={{ gap: 10 }}><div className="b">{t}</div>{children}</div>; }
 function Check({ label, value, onChange }) { return <label className="row small" style={{ justifyContent: 'flex-start', gap: 10 }}><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} style={{ width: 22, height: 22, accentColor: 'var(--brand)' }} />{label}</label>; }
 // ---------- server mode: shop settings + payment accounts bodies (step 2g-2) ----------
-const setBody = (x) => ({ address: x.address || null, phone: x.phone || null, costing: x.costing, rounding: x.rounding, opening_cash_amount: x.openingCash || 0,
+const setBody = (x) => ({ name: x.shop, address: x.address || null, phone: x.phone || null, costing: x.costing, rounding: x.rounding, opening_cash_amount: x.openingCash || 0,
   digits: x.digits || 'bn', trx_required: !!x.trxRequired, printer_width: Number(x.printer) || 58,
   barcode_label: { on: !!x.barcode.on, size: x.barcode.size, show_price: !!x.barcode.showPrice, show_shop: !!x.barcode.showShop, after_grn: !!x.barcode.afterGrn } });
 const catCall = (db, k) => (db.categories.some((x) => x.id === k.id)
@@ -3879,7 +3874,7 @@ function PickupSheet({ tripId, onClose }) {
   const save = () => {
     if (!c || !p) { say('দোকান আর মাল বাছুন'); return; }
     if (SERVER) enqueue({ path: '/trips/' + tripId + '/pickups', uses: [tripId, c.id, p.id], label: 'দোকান থেকে আনা · ' + c.name + ' · ' + p.name,
-      body: { id: uuid(), customer_id: c.id, product_id: p.id, variant_id: p.variants[0].id, qty, reason: why, ...(note.trim() ? { note: note.trim() } : {}), business_date: today() } });
+      body: { id: uuid(), customer_id: c.id, product_id: p.id, qty, reason: why, ...(note.trim() ? { note: note.trim() } : {}), business_date: today() } });
     update((d) => { d.trips.find((t) => t.id === tripId).pickups.push({ customerId: c.id, pid: p.id, qty, reason: why, note: note.trim(), by: user, at: stamp(), done: false }); });
     say('লেখা হলো — মালিক ট্রিপ বন্ধের সময় ঠিক করবেন'); onClose();
   };

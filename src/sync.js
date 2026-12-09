@@ -34,7 +34,7 @@ export async function pull() {
       m.balances.drawer = page.balances.drawer;
     }
     m.next = page.more ? page.next : null;
-    if (!page.more) m.marker = page.marker;
+    if (!page.more) { m.marker = page.marker; if (page.shop) m.shopName = page.shop.name; } // shop name: last page only
     await kv.set(MKEY, m); // after every page: a failure resumes from `next`
     if (!page.more) return m;
   }
@@ -89,7 +89,7 @@ export function toDb(m, info, prevDb) {
   const s = live('shop_settings')[0] || {};
   const bl = s.barcode_label || {};
   const settings = {
-    shop: info.shop.name, shopId: info.shop.id, address: s.address || '', phone: s.phone || '', device: (info.device && info.device.code) || 'A',
+    shop: m.shopName || info.shop.name, shopId: info.shop.id, address: s.address || '', phone: s.phone || '', device: (info.device && info.device.code) || 'A',
     costing: s.costing || 'avg', rounding: s.rounding || 'off', openingCash: num(s.opening_cash_amount), digits: s.digits || 'bn',
     online: false, pending: 0, printer: String(s.printer_width || 58), trxRequired: s.trx_required !== false,
     memoNo: nextNo('memo', 'memoNo'), orderNo: nextNo('order', 'orderNo'), grnNo: nextNo('grn', 'grnNo'),

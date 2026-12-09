@@ -98,16 +98,7 @@ export async function serverLogin(phone, pin, shopId) {
   } else if (ids.length) {
     body.device_keys = keys; // auth.md rule 19: every key; the server picks the matched shop's
   }
-  let r;
-  try {
-    r = await api('/auth/staff/login', { method: 'POST', body, auth: false });
-  } catch (e) {
-    // Until the server accepts `device_keys`: send the key only when the phone holds one shop's key.
-    if (e.status !== 400 || !body.device_keys) throw e;
-    delete body.device_keys;
-    if (ids.length === 1) body.device_key = keys[ids[0]];
-    r = await api('/auth/staff/login', { method: 'POST', body, auth: false });
-  }
+  const r = await api('/auth/staff/login', { method: 'POST', body, auth: false });
   if (r.choose) return r;
   const { access_token, refresh_token, ...info } = r;
   tokens.set({ access_token, refresh_token });
