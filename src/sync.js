@@ -291,6 +291,9 @@ export function toDb(m, info, prevDb) {
     const h = handOf[hp.handover_id]; const y = payById[hp.payment_id];
     if (h && y) { y.handedAt = day(h.business_date); y.handedTo = nameOf(h.created_by); }
   });
+  // the server links only cash and own-account payments to a trip's handover; shop-account online money on a closed trip is no longer "in the field"
+  const tripClosed = Object.fromEntries(handRows.filter((h) => h.kind === 'trip' && h.trip_id).map((h) => [h.trip_id, h]));
+  payments.forEach((y) => { const h = y.tripId && !y.handedAt ? tripClosed[y.tripId] : null; if (h) { y.handedAt = day(h.business_date); y.handedTo = nameOf(h.created_by); } });
   const accHolder = Object.fromEntries(payAccounts.map((a) => [a.id, a.holder]));
   handRows.filter((h) => h.kind === 'trip').forEach((h) => {
     const t = tripById[h.trip_id]; if (!t) return;
