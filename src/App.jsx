@@ -19,6 +19,11 @@ import { enqueue, upload, loadQueue, waitingCount, isOnline, NEED_NET } from './
 
 const { useState, useRef, useLayoutEffect, useEffect } = React;
 const emptyCart = () => ({ items: [], customerId: null, orderId: null, pay: 'cash', cashIn: 0, note: '', changeText: '', reissueOf: null, deliver: null });
+// Shop features the platform admin can switch off (server mode only; demo has all). Off = no trace in the app.
+export const featureOn = (f) => !SERVER || ((loginInfo.get() || {}).features || {})[f] !== false;
+const PERM_FEATURE = { order: 'orders', returns: 'returns', retList: 'returns', make: 'production', grn: 'purchases', expense: 'expenses', closing: 'closing', reports: 'reports', lines: 'lines', import: 'imports' };
+const SCREEN_FEATURE = { deliveries: 'delivery', tripClose: 'delivery', myTrip: 'delivery', repairs: 'repairs', returns: 'returns', returnsList: 'returns', orders: 'orders', orderNew: 'orders', order: 'orders', assembly: 'production', jobNew: 'production', job: 'production', jobPerson: 'production', jobReport: 'production', purchase: 'purchases', grns: 'purchases', grn: 'purchases', suppliers: 'purchases', supplier: 'purchases', supRet: 'supplier_returns', expense: 'expenses', closing: 'closing', reports: 'reports', lines: 'lines', line: 'lines', imports: 'imports' };
+const screenOn = (sc) => !SCREEN_FEATURE[sc] || featureOn(SCREEN_FEATURE[sc]);
 const OWNER_ONLY = ['deliveries', 'tripClose', 'productForm', 'repairs', 'staffs', 'jobPerson', 'jobReport'];
 // Which permission(s) open which screen (any one is enough).
 const SCREEN_PERM = {
@@ -111,7 +116,7 @@ function App({ initial }) {
   const user = me ? me.name : '';
   setActor(user);
   setDigits(db.settings.digits); setDataDigits(db.settings.digits); setDevice(db.settings.device);
-  const can = (k) => canDo(db, me, k);
+  const can = (k) => (!PERM_FEATURE[k] || featureOn(PERM_FEATURE[k])) && canDo(db, me, k);
   const login = (u) => { hubTab = null; session.set(u.id); setUid(u.id); setStack([{ s: 'home' }]); setCart(emptyCart()); };
   // Server mode (VITE_API_URL set): what the last login answered; null = show the PIN screen.
   const [srv, setSrv] = useState(() => (SERVER ? loginInfo.get() : null));
@@ -159,7 +164,7 @@ function App({ initial }) {
   }, [srv, me && me.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const ctx = { db, setDb, update, go, back, resetTo, say, owner, user, me, can, logout, cart, setCart, depth: stack.length, theme, setTheme, srv, online };
   const need = SCREEN_PERM[cur.s];
-  const blocked = (OWNER_ONLY.includes(cur.s) && !owner) || (need && !need.some((k) => can(k)));
+  const blocked = (SCREEN_FEATURE[cur.s] && !featureOn(SCREEN_FEATURE[cur.s])) || (OWNER_ONLY.includes(cur.s) && !owner) || (need && !need.some((k) => can(k)));
   const bare = (el) => <AppCtx.Provider value={ctx}><div className="app" style={{ paddingBottom: 0 }}>{el}{toast && <div className="toast" role="status">{toast}</div>}</div></AppCtx.Provider>;
   if (SERVER && !srv) return bare(<Login onLogin={login} onServerLogin={setSrv} />);
   if (SERVER && srv.must_change_pin) return bare(<NewPin onDone={setSrv} />);
@@ -554,7 +559,7 @@ function BottomNav({ cur }) {
   const MAIN = [
     [can('sell'), 'cart', 'বিক্রি', () => { setCart(emptyCart()); go('sale'); }],
     [can('order'), 'clip', 'অর্ডার নিন', () => go('orderNew')],
-    [hasTrip, 'route', 'ডেলিভারি', () => go('myTrip')],
+    [hasTrip && featureOn('delivery'), 'route', 'ডেলিভারি', () => go('myTrip')],
     [can('collect') && can('customers'), 'wallet', 'টাকা পেলাম', () => resetTo('khata')],
     [can('make'), 'build', 'মাল তৈরি', () => go('assembly')],
   ].find((x) => x[0]);
@@ -592,11 +597,11 @@ function Home() {
   const c = dayCash(db, today());
   const low = db.products.filter((p) => p.stock <= p.lowAt && !p.id.startsWith('g'));
   const fl = flags(db).length + overLimitSales(db).length + staffExpenses(db).length + staffCashOuts(db).length; const um = unmatched(db).length;
-  const req = db.orders.filter((o) => o.status === 'request').length;
-  const rq = db.repairs.filter((r) => r.status === 'queue').length;
+  const req = featureOn('orders') ? db.orders.filter((o) => o.status === 'request').length : 0;
+  const rq = featureOn('repairs') ? db.repairs.filter((r) => r.status === 'queue').length : 0;
   const myTrips = (db.trips || []).filter((t) => t.status === 'open' && t.personId === me.id);
-  const oldTrips = (db.trips || []).filter((t) => t.status === 'open' && t.date < today());
-  const waitDel = live(db).filter((x) => isDel(x) && x.delivery.status === 'pending').length;
+  const oldTrips = !featureOn('delivery') ? [] : (db.trips || []).filter((t) => t.status === 'open' && t.date < today());
+  const waitDel = !featureOn('delivery') ? 0 : live(db).filter((x) => isDel(x) && x.delivery.status === 'pending').length;
   const unv = unverifiedOnline(db);
   const startSale = () => { setCart(emptyCart()); go('sale'); };
   const ALL = [['sale', 'cart', 'বিক্রি', 'sell'], ['orderNew', 'clip', 'অর্ডার নিন', 'order'], ['orders', 'receipt', 'কাস্টমারের অর্ডার', 'order|sell'], ['purchase', 'truck', 'মাল কেনা', 'grn'],
@@ -606,7 +611,7 @@ function Home() {
   // Owner: fixed order — money first (বিক্রি, বাকি আদায়, খরচ, ফেরত ও বদল), then goods and day end, then আরো.
   const OWNER_TILES = [['sale', 'cart', 'বিক্রি', ''], ['collect', 'wallet', 'বাকি আদায়', ''], ['expense', 'tea', 'খরচ', ''], ['returns', 'ret', 'ফেরত ও বদল', ''],
     ['stock', 'box', 'মাল', ''], ['purchase', 'truck', 'মাল কেনা', ''], ['closing', 'cash', 'ক্যাশ মেলানো', ''], ['more', 'dots', 'আরো', '']];
-  const actions = owner ? OWNER_TILES : [...(myTrips.length ? [['myTrip', 'truck', 'আমার ডেলিভারি', '']] : []), ...ALL.filter((a) => ok(a[3]) && !(owner && a[0] === 'orders') && !(a[0] === 'stock' && owner) && !(a[0] === 'memos' && owner))].slice(0, 8);
+  const actions = owner ? OWNER_TILES.filter((a) => screenOn(a[0])) : [...(myTrips.length && featureOn('delivery') ? [['myTrip', 'truck', 'আমার ডেলিভারি', '']] : []), ...ALL.filter((a) => ok(a[3]) && screenOn(a[0]) && !(owner && a[0] === 'orders') && !(a[0] === 'stock' && owner) && !(a[0] === 'memos' && owner))].slice(0, 8);
   const [collect, setCollect] = useState(false);
   return (
     <>
@@ -806,7 +811,7 @@ function Checkout() {
   };
   const prevDue = cust ? customerDue(db, cust.id) : 0;
   const overLimit = cust && cust.limit > 0 && prevDue + due > cust.limit;
-  const deliver = cart.deliver == null ? !!cart.orderId : cart.deliver;
+  const deliver = featureOn('delivery') && (cart.deliver == null ? !!cart.orderId : cart.deliver);
   const setItem = (key, patch) => setCart((c) => ({ ...c, items: c.items.map((i) => (i.key === key ? { ...i, ...patch } : i)).filter((i) => i.qty > 0) }));
   const finish = () => {
     if (!lines.length) return;
@@ -896,8 +901,8 @@ function Checkout() {
           })}
         </div>
         {cart.note && <div className="card cardpad small"><b>বদলের নোট:</b> {cart.note}</div>}
-        <div className="sec">মাল কীভাবে যাবে?</div>
-        <div className="seg">{[[false, 'হাতে হাতে'], [true, 'পৌঁছে দিতে হবে']].map(([k, t]) => <button key={t} className={deliver === k ? 'on' : ''} onClick={() => setCart((c) => ({ ...c, deliver: k }))}>{t}</button>)}</div>
+        {featureOn('delivery') && <div className="sec">মাল কীভাবে যাবে?</div>}
+        {featureOn('delivery') && <div className="seg">{[[false, 'হাতে হাতে'], [true, 'পৌঁছে দিতে হবে']].map(([k, t]) => <button key={t} className={deliver === k ? 'on' : ''} onClick={() => setCart((c) => ({ ...c, deliver: k }))}>{t}</button>)}</div>}
         {deliver && <div className="tiny muted" style={{ padding: '0 2px' }}>মাল “পথে” তে যাবে — দোকানে পৌঁছালে বিক্রি আর বাকি পাকা হবে</div>}
         {cust && prevDue < 0 && <div className="card cardpad small" style={{ background: 'var(--brand-soft)', borderColor: 'transparent' }}>আগের অগ্রিম {tk(-prevDue)} — এই বিলের বাকি থেকে নিজে থেকে কাটা যাবে</div>}
         <div className="sec">টাকা কীভাবে?</div>
@@ -1120,7 +1125,7 @@ function Stock({ tab: initTab }) {
   const { db, go, owner, can } = useApp();
   const [tab, setTab] = useState(initTab || 'all'); const [q, setQ] = useState(''); const [cat, setCat] = useState('');
   const [cp, setCp] = useState(false); const [labels, setLabels] = useState(false); const [scan, setScan] = useState(false);
-  const tabs = [['all', 'সব'], ['low', 'কম স্টক'], ['own', 'নিজস্ব'], ['part', 'যন্ত্রাংশ'], ['bad', 'নষ্ট/মেরামতি']];
+  const tabs = [['all', 'সব'], ['low', 'কম স্টক'], ...(featureOn('production') ? [['own', 'নিজস্ব'], ['part', 'যন্ত্রাংশ']] : []), ...(featureOn('returns') ? [['bad', 'নষ্ট/মেরামতি']] : [])];
   const list = db.products.filter((p) => {
     if (!matchProduct(p, q) || !inCat(db, p, cat)) return false;
     if (tab === 'low') return p.stock <= p.lowAt;
@@ -1224,8 +1229,8 @@ function ProductDetail({ pid }) {
       <div className="pad stack">
         <div className="grid3">
           <Stat v={bn(p.stock)} t="ভালো স্টক" cls={p.stock <= p.lowAt ? 'out' : ''} />
-          <Stat v={bn(p.transit || 0)} t="পথে (ডেলিভারি)" />
-          <Stat v={bn(p.damaged)} t="নষ্ট" cls={p.damaged ? 'out' : ''} />
+          {featureOn('delivery') && <Stat v={bn(p.transit || 0)} t="পথে (ডেলিভারি)" />}
+          {featureOn('returns') && <Stat v={bn(p.damaged)} t="নষ্ট" cls={p.damaged ? 'out' : ''} />}
         </div>
         {p.tags.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}><span className="tiny muted" style={{ alignSelf: 'center' }}>লোকাল নাম:</span>{p.tags.map((t) => <span key={t} className="tag g">{t}</span>)}</div>}
         {p.type !== 'part' && <div className="grid3">
@@ -1235,7 +1240,7 @@ function ProductDetail({ pid }) {
         </div>}
         {can('cost') && <div className="card cardpad row small"><span className="muted">শেষ কেনা দাম (আজ আবার কিনতে লাগবে)</span><b>{tk(p.lastCost)}</b></div>}
         {p.type === 'part' && can('cost') && <div className="card cardpad row small"><span className="muted">কেনা দাম (গড়)</span><b>{tk(p.cost)}</b></div>}
-        {p.type !== 'part' && <div className="card cardpad">
+        {p.type !== 'part' && featureOn('returns') && <div className="card cardpad">
           <div className="row"><span className="b">ওয়ারেন্টি: {wText(p.warranty)}</span>{rate >= 5 && <span className="tag r">বেশি বদল</span>}</div>
           <div className="row small" style={{ marginTop: 6 }}><span>বিক্রি <b>{bn(sold)}</b></span><span>বদল <b>{bn(rep)}</b></span><span>হার <b className={rate >= 5 ? 'out' : ''}>{bn(rate)}%</b></span></div>
           {p.serial && <div className="tiny muted" style={{ marginTop: 4 }}>সিরিয়াল রাখা হয়</div>}
@@ -1251,12 +1256,12 @@ function ProductDetail({ pid }) {
         </div>
         {owner && <div className="grid2">
           {p.type !== 'part' && <button className="btn btn-sec" style={{ minHeight: 46, fontSize: 15 }} onClick={() => setSheet('price')}><Ic n="tag" />দাম বদল</button>}
-          <button className="btn btn-sec" style={{ minHeight: 46, fontSize: 15 }} onClick={() => setSheet('dmg')}><Ic n="warn" />নষ্ট লিখুন</button>
-          {p.type === 'assembled' ? <button className="btn btn-sec" style={{ minHeight: 46, fontSize: 15 }} onClick={() => go('jobNew', { pid })}><Ic n="build" />আরো তৈরি</button>
+          {featureOn('returns') && <button className="btn btn-sec" style={{ minHeight: 46, fontSize: 15 }} onClick={() => setSheet('dmg')}><Ic n="warn" />নষ্ট লিখুন</button>}
+          {p.type === 'assembled' && featureOn('production') ? <button className="btn btn-sec" style={{ minHeight: 46, fontSize: 15 }} onClick={() => go('jobNew', { pid })}><Ic n="build" />আরো তৈরি</button>
             : <button className="btn btn-sec" style={{ minHeight: 46, fontSize: 15 }} onClick={() => go('purchase', { pid })}><Ic n="truck" />মাল কেনা</button>}
           {bc && <button className="btn btn-sec" style={{ minHeight: 46, fontSize: 15 }} onClick={() => setSheet('labels')}><Ic n="print" />লেবেল প্রিন্ট</button>}
         </div>}
-        {owner && p.damaged > 0 && <div className="card cardpad stack" style={{ gap: 8 }}>
+        {owner && featureOn('returns') && p.damaged > 0 && <div className="card cardpad stack" style={{ gap: 8 }}>
           <div className="b">নষ্ট {bn(p.damaged)}টি — কী করবেন?</div>
           {p.type === 'assembled'
             ? <button className="mini soft" onClick={() => { resolve('repair'); say('১টি মেরামতে পাঠানো হলো'); }}>১টি মেরামতে পাঠান</button>
@@ -1268,7 +1273,7 @@ function ProductDetail({ pid }) {
           {p.bom.map((b) => { const part = pById(db, b.pid); return <div key={b.pid} className="row small" style={{ padding: '3px 0' }}><span>{part.name} × {bn(b.qty)}</span><span className="muted">স্টক {bn(part.stock)}{can('cost') && ' · ' + tk(r2(part.cost * b.qty))}</span></div>; })}
         </div>}
         <div className="sec">মালের হিসাব (কোথা থেকে এলো, কোথায় গেল)</div>
-        <div className="chips">{[['all', 'সব'], ['in', 'এলো'], ['out', 'গেলো'], ['bad', 'নষ্ট/মেরামত']].map(([k, t]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{t}</button>)}</div>
+        <div className="chips">{[['all', 'সব'], ['in', 'এলো'], ['out', 'গেলো'], ...(featureOn('returns') ? [['bad', 'নষ্ট/মেরামত']] : [])].map(([k, t]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{t}</button>)}</div>
         <MonthFilter rows={all} value={month} onChange={setMonth} />
         <div className="card" style={{ overflow: 'visible' }}>
           {!moves.length && <div className="empty">কিছু নেই</div>}
@@ -1387,7 +1392,7 @@ function ProductForm({ pid }) {
               <button className="btn btn-pri" style={{ width: 52, minHeight: 52, padding: 0 }} aria-label="মুখে বলুন" onClick={() => listen((t) => set('name', t), say)}><Ic n="mic" /></button></span>
           </div>
         </div>
-        <div className="seg">{[['trade', 'কিনে বেচি'], ['assembled', 'নিজে বানাই'], ['part', 'যন্ত্রাংশ']].map(([k, t]) => <button key={k} className={f.type === k ? 'on' : ''} onClick={() => setF((x) => ({ ...x, type: k, hasVar: k === 'trade' ? x.hasVar : false }))}>{t}</button>)}</div>
+        {featureOn('production') && <div className="seg">{[['trade', 'কিনে বেচি'], ['assembled', 'নিজে বানাই'], ['part', 'যন্ত্রাংশ']].map(([k, t]) => <button key={k} className={f.type === k ? 'on' : ''} onClick={() => setF((x) => ({ ...x, type: k, hasVar: k === 'trade' ? x.hasVar : false }))}>{t}</button>)}</div>}
         <button className="card li" onClick={() => setCp(true)}><Circle n="box" size={38} /><span style={{ flex: 1 }}><span className="tiny muted" style={{ display: 'block' }}>ক্যাটাগরি</span><span className="b">{f.catId ? catPath(db, f.catId) : 'বাছুন বা নতুন তৈরি করুন'}</span></span><Ic n="next" s={18} /></button>
         {f.type === 'assembled' && <div className="card cardpad stack" style={{ gap: 8 }}>
           <div className="b">১টি বানাতে কী কী লাগে?</div>
@@ -1407,10 +1412,10 @@ function ProductForm({ pid }) {
           {f.type !== 'part' && <AmountField places={4} compact label="কমপক্ষে" value={f.min} onChange={(v) => set('min', v)} />}
         </div>
         {!ex && !f.hasVar && <div className="card row" style={{ padding: '10px 14px' }}><span>এখন স্টকে কয়টি?<br /><span className="tiny muted">শুরুর স্টক হিসেবে লেখা হবে</span></span><span style={{ width: 120 }}><AmountField compact value={rows[0].open} prefix="" decimal={false} onChange={(v) => setRow(0, { open: v })} title="এখন স্টক" /></span></div>}
-        {!more && <button className="btn btn-soft btn-full" style={{ fontSize: 15 }} onClick={() => setMore(true)}><Ic n="plus" />আরো তথ্য (লোকাল নাম, ওয়ারেন্টি, রঙ/সাইজ)</button>}
+        {!more && <button className="btn btn-soft btn-full" style={{ fontSize: 15 }} onClick={() => setMore(true)}><Ic n="plus" />{'আরো তথ্য (লোকাল নাম, ' + (featureOn('returns') ? 'ওয়ারেন্টি, ' : '') + 'রঙ/সাইজ)'}</button>}
         {more && <>
           <div className="card cardpad stack" style={{ gap: 8 }}><div className="b">লোকাল নাম / ট্যাগ</div><div className="tiny muted">দোকানে যে নামে ডাকে, খুঁজলে এই নামেও পাওয়া যাবে।</div><TagInput value={f.tags} onChange={(v) => set('tags', v)} /></div>
-          {f.type !== 'part' && <div className="card cardpad stack" style={{ gap: 8 }}><div className="b">ওয়ারেন্টি</div><WarrantyPicker value={f.warranty} onChange={(v) => set('warranty', v)} /></div>}
+          {f.type !== 'part' && featureOn('returns') && <div className="card cardpad stack" style={{ gap: 8 }}><div className="b">ওয়ারেন্টি</div><WarrantyPicker value={f.warranty} onChange={(v) => set('warranty', v)} /></div>}
           <div className="card list">
             <div className="row" style={{ padding: '10px 14px' }}><span>কম হলে জানাবে<br /><span className="tiny muted">স্টক এর নিচে নামলে</span></span><Stepper value={f.lowAt} onChange={(v) => set('lowAt', v)} /></div>
             {f.type !== 'part' && <label className="row" style={{ padding: '12px 14px' }}><span>সিরিয়াল / IMEI রাখবো?</span><input type="checkbox" checked={f.serial} onChange={(e) => set('serial', e.target.checked)} style={{ width: 24, height: 24, accentColor: 'var(--brand)' }} /></label>}
@@ -1645,7 +1650,7 @@ function Purchase({ pid: initPid, sid: initSid }) {
 }
 // ---------- সাপ্লায়ারকে ফেরত: goods the supplier accepted back (purchases.md rule 12–16) ----------
 // The server can switch it off per shop (features.supplier_returns); demo always has it.
-const supRetOn = () => !SERVER || ((loginInfo.get() || {}).features || {}).supplier_returns !== false;
+const supRetOn = () => featureOn('supplier_returns') && featureOn('purchases');
 function SupReturn({ sid: initSid, pid: initPid }) {
   const { db, update, say, back, user, me } = useApp();
   const [sid, setSid] = useState(initSid || null);
@@ -3207,7 +3212,7 @@ function More() {
       <div className="pad stack">
         <div className="card li" style={{ cursor: 'default' }}><Circle n="user" size={44} /><span style={{ flex: 1 }}><span className="b" style={{ display: 'block' }}>{user}</span><span className="tiny muted">{(roleOf(db, me) || {}).name} · {bn(me.phone)}</span></span><button className="mini" onClick={logout}><Ic n="logout" s={16} />বের হন</button></div>
         {(() => {
-          const visGroups = groups.map(([title, items]) => [title, items.filter((i) => ok(i[3]))]).filter(([, v]) => v.length);
+          const visGroups = groups.map(([title, items]) => [title, items.filter((i) => ok(i[3]) && screenOn(i[0]))]).filter(([, v]) => v.length);
           const total = visGroups.reduce((a, [, v]) => a + v.length, 0);
           // few items spread over many cards looks empty: show one neat grid instead
           return visGroups.length > 1 && (total <= 12 || total < visGroups.length * 3) ? [['আপনার কাজ', visGroups.flatMap(([, v]) => v).filter((x, i, arr) => arr.findIndex((y) => y[0] === x[0] && y[2] === x[2]) === i)]] : visGroups;
@@ -3499,9 +3504,9 @@ function Memos() {
         <div className="stack">
           <button className="card li" onClick={() => setBp(true)}><Ava c={f.buyer ? cById(db, f.buyer) : null} /><span style={{ flex: 1 }} className="b">{f.buyer ? cById(db, f.buyer).name : 'সব কাস্টমার'}</span><Ic n="next" s={18} /></button>
           <Opt label="টাকা" value={f.pay} onChange={(v) => setF({ ...f, pay: v })} opts={[['', 'সব'], ['cash', 'নগদ'], ['credit', 'বাকি'], ['part', 'কিছু বাকি']]} />
-          <Opt label="ধরন" value={f.type} onChange={(v) => setF({ ...f, type: v })} opts={[['', 'সব'], ['sale', 'বিক্রি'], ['replace', 'ওয়ারেন্টি বদল']]} />
-          <Opt label="অবস্থা" value={f.status} onChange={(v) => setF({ ...f, status: v })} opts={[['', 'সব'], ['ret', 'ফেরত আছে'], ['rep', 'বদল হয়েছে'], ['void', 'বাতিল']]} />
-          <Opt label="ডেলিভারি" value={f.del} onChange={(v) => setF({ ...f, del: v })} opts={[['', 'সব'], ['hand', 'হাতে হাতে'], ['pending', 'পাঠানো বাকি'], ['onway', 'পথে'], ['partial', 'আংশিক'], ['delivered', 'পৌঁছেছে'], ['returned', 'ফেরত এসেছে']]} />
+          {featureOn('returns') && <Opt label="ধরন" value={f.type} onChange={(v) => setF({ ...f, type: v })} opts={[['', 'সব'], ['sale', 'বিক্রি'], ['replace', 'ওয়ারেন্টি বদল']]} />}
+          <Opt label="অবস্থা" value={f.status} onChange={(v) => setF({ ...f, status: v })} opts={[['', 'সব'], ...(featureOn('returns') ? [['ret', 'ফেরত আছে'], ['rep', 'বদল হয়েছে']] : []), ['void', 'বাতিল']]} />
+          {featureOn('delivery') && <Opt label="ডেলিভারি" value={f.del} onChange={(v) => setF({ ...f, del: v })} opts={[['', 'সব'], ['hand', 'হাতে হাতে'], ['pending', 'পাঠানো বাকি'], ['onway', 'পথে'], ['partial', 'আংশিক'], ['delivered', 'পৌঁছেছে'], ['returned', 'ফেরত এসেছে']]} />}
           <Opt label="কে বেচলো" value={f.staff} onChange={(v) => setF({ ...f, staff: v })} opts={[['', 'সবাই'], ...staffs.map((x) => [x, x])]} />
           <div className="lbl">লাইন<LineChips value={f.line} onChange={(v) => setF({ ...f, line: v })} /></div>
           <Check label="শুধু কম দামে বিক্রি হওয়া মেমো" value={f.flag} onChange={(v) => setF({ ...f, flag: v })} />
@@ -3664,7 +3669,7 @@ function PermSwitches({ value, onChange, base }) {
   const meta = Object.fromEntries(PERMS.map((x) => [x[0], x]));
   return (
     <div className="stack" style={{ gap: 10 }}>
-      {PERM_GROUPS.map(([g, keys]) => (
+      {PERM_GROUPS.map(([g, all]) => [g, all.filter((k) => !PERM_FEATURE[k] || featureOn(PERM_FEATURE[k]))]).filter(([, keys]) => keys.length).map(([g, keys]) => (
         <div key={g} className="card">
           <div className="small b" style={{ padding: '10px 14px 2px' }}>{g}</div>
           <div className="list">
